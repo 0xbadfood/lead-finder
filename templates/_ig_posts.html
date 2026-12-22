@@ -1,0 +1,8 @@
+{% macro n(v) %}{% if v is none %}–{% elif v >= 1000000 %}{{ '%.1f' % (v / 1000000) }}M{% elif v >= 10000 %}{{ '%.1f' % (v / 1000) }}K{% else %}{{ '{:,}'.format(v) }}{% endif %}{% endmacro %}
+  {% for m in posts %}
+  <a class="ig-post" {% if m.link %}href="{{ m.link }}" target="_blank" rel="noopener noreferrer"{% endif %} title="{{ m.caption }}">
+    {% if m.image %}<img src="{{ m.image }}" alt="{{ m.caption[:80] }}" referrerpolicy="no-referrer" loading="lazy" onerror="this.hidden=true">{% endif %}
+    {% if m.kind %}<span class="ig-kind">{{ m.kind }}</span>{% endif %}
+    <span class="ig-meta">{% if m.likes is not none %}♥ {{ n(m.likes) }}{% endif %}{% if m.comments is not none %} · 💬 {{ n(m.comments) }}{% endif %}<br>{{ m.date }}</span>
+  </a>
+  {% endfor %}

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Users · Lead Finder{% endblock %}
+{% block body %}
+{% if secret %}
+<div class="banner secret">
+  <b>{{ secret.what }}.</b> Give these to {{ secret.username }}.
+  <div class="creds">Username <code>{{ secret.username }}</code> Temporary password <code>{{ secret.password }}</code></div>
+  They will be asked to choose their own password when they sign in. Until then the temporary password stays visible in the table below.
+</div>
+{% endif %}
+{% if error %}<p class="banner warn">{{ error }}</p>{% endif %}
+
+<h2>Add a user</h2>
+<form method="post" action="/users/add" class="row tight">
+  <label>Username <input name="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,29}" autocapitalize="none"></label>
+  <label>Role <select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>
+  <button class="primary">Create user</button>
+</form>
+<p class="hint">A temporary password is generated; it stays visible in the table until the user signs in and chooses their own. Members work leads; admins can also manage users and assign or reassign any lead.</p>
+
+<h2>Team</h2>
+<div class="table-wrap cards">
+<table class="team">
+<thead><tr><th>User</th><th>Temporary password</th><th>Role</th><th class="num">Leads</th><th class="num">Open</th><th class="num">Replied</th><th>Google search</th><th>Actions</th></tr></thead>
+<tbody>
+{% for u in users %}
+<tr class="{{ 'muted' if not u.active }}">
+  <td class="c-user"><span class="name">{{ u.username }}</span>{% if u.full_name or u.email or u.phone %}<span class="sub contact">{{ [u.full_name, u.email, u.phone] | select | join(' · ') }}</span>{% endif %}
+    {% if u.id == request.state.user.id %}<span class="tag plain">you</span>{% endif %}
+    {% if not u.active %}<span class="tag">deactivated</span>{% endif %}
+  </td>
+  <td class="tp" data-label="Temporary password">{% if u.must_change and u.temp_password %}<code>{{ u.temp_password }}</code>{% elif u.must_change %}<span class="dim">not on record; reset to get one</span>{% else %}<span class="dim">set their own</span>{% endif %}</td>
+  <td data-label="Role">
+    <form method="post" action="/users/{{ u.id }}/role">
+      <select name="role" onchange="this.form.submit()" aria-label="Role for {{ u.username }}">
+        <option value="member" {{ 'selected' if u.role == 'member' }}>Member</option>
+        <option value="admin" {{ 'selected' if u.role == 'admin' }}>Admin</option>
+      </select>
+    </form>
+  </td>
+  <td class="num" data-label="Leads"><a href="/?assigned={{ u.id }}&show_skipped=1">{{ u.leads }}</a></td>
+  <td class="num" data-label="Open">{{ u.open_leads }}</td>
+  <td class="num" data-label="Replied">{{ u.replied }}</td>
+  <td class="gs" data-label="Google search">
+    {% if u.role == 'admin' %}<span class="dim">Always on, no personal limit · {{ u.calls_today }} used today</span>
+    {% else %}
+    <form method="post" action="/users/{{ u.id }}/search">
+      <label class="inline"><input type="checkbox" class="switch" name="can_search" value="1" {{ 'checked' if u.can_search }} onchange="this.form.requestSubmit()" aria-label="Allow {{ u.username }} to run Google searches">
+        <span class="state {{ 'on' if u.can_search }}">{{ 'Allowed' if u.can_search else 'Not allowed' }}</span></label>
+      <label class="inline">up to <input type="number" name="google_limit" min="1" max="1000" value="{{ u.google_limit }}" required aria-label="Google calls a day for {{ u.username }}"> calls a day</label>
+      <button class="small">Save limit</button>
+      <span class="dim">{{ u.calls_today }} used today</span>
+    </form>
+    {% endif %}
+  </td>
+  <td class="acts" data-label="Actions">
+    {% if u.id != request.state.user.id %}
+    <form method="post" action="/users/{{ u.id }}/reset" onsubmit="return confirm('Reset the password for {{ u.username }}? They will be signed out.')"><button class="small">Reset password</button></form>
+    <form method="post" action="/users/{{ u.id }}/active" onsubmit="return confirm('{{ 'Deactivate' if u.active else 'Reactivate' }} {{ u.username }}?')">
+      <input type="hidden" name="active" value="{{ 0 if u.active else 1 }}"><button class="small">{{ 'Deactivate' if u.active else 'Reactivate' }}</button></form>
+    {% endif %}
+    {% if u.open_leads %}
+    <form method="post" action="/users/{{ u.id }}/release" onsubmit="return confirm('Put the {{ u.open_leads }} open leads of {{ u.username }} back in the pool?')"><button class="small">Release open leads</button></form>
+    {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<p class="hint">Google search: members cannot run searches until you switch it on (it saves as soon as you flip it) and set how many Google calls they may make a day (one search is 1 to 3 calls). The whole team also shares a ceiling of {{ cap }} calls a day ({{ cap_used }} used today), set by DAILY_CAP_PLACES in .env.</p>
+<p class="hint">Open means status new or contacted. Deactivating a user signs them out and blocks sign-in; their leads stay with them until you release or reassign them.</p>
+{% endblock %}

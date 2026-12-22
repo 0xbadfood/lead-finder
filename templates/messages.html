@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Messages · Lead Finder{% endblock %}
+{% block body %}
+{% if msg %}<p class="banner">{{ msg }}</p>{% endif %}
+{% if error %}<p class="banner warn">{{ error }}</p>{% endif %}
+
+<div class="drafts-page" data-me="{{ sender }}" data-my-phone="{{ me.phone }}" data-my-email="{{ me.email }}">
+  <section class="panel">
+    <h2>New draft</h2>
+    <form method="post" action="/messages" class="draft-form" data-draft enctype="multipart/form-data">
+      <label>Name <input name="title" required maxlength="60" value="{{ new.title or '' }}" placeholder="First hello, candle shops"></label>
+      <label><span>Email subject <span class="dim">(optional, used when the draft is sent by email)</span></span> <input name="subject" maxlength="150" value="{{ new.subject or '' }}" placeholder="{{ standard_subject }}"></label>
+      <label>Message <textarea name="body" rows="6" required maxlength="1500" placeholder="Hi! This is {me} from Adtwist. I came across {business}…">{{ new.body or '' }}</textarea></label>
+      <p class="fields">Insert:
+        {% for key, what in fields.items() %}<button type="button" class="small field" data-field="{{ '{' ~ key ~ '}' }}" title="Replaced with {{ what }}">{{ '{' ~ key ~ '}' }}</button>{% endfor %}
+      </p>
+      <label><span>Photo or video <span class="dim">(optional)</span></span>
+        <input type="file" name="media" accept="image/jpeg,image/png,image/webp,video/mp4" data-photo-mb="{{ limits.photo }}" data-video-mb="{{ limits.video }}"></label>
+      <div class="preview" hidden><span class="dim">Preview for a sample lead</span><div class="bubble"></div></div>
+      <div class="end"><span class="hint count"></span><button class="primary">Save draft</button></div>
+    </form>
+    <p class="hint">Drafts are shared with the whole team and appear in the message box on every lead, for WhatsApp and for email. The words in curly brackets are filled in from the lead. A draft is only a starting point: add a line about the business before sending. Photos (JPG, PNG, WebP) up to {{ limits.photo }} MB and MP4 videos up to {{ limits.video }} MB. An email carries the file as an attachment. WhatsApp cannot be opened with a file already attached, so there you copy or download the file and drop it into the chat yourself.</p>
+  </section>
+
+  <section class="draft-list">
+    <h2>Saved drafts <span class="dim">({{ drafts | length }})</span></h2>
+    {% for d in drafts %}
+    <article class="panel draft">
+      {% if d.can_edit %}
+      <form method="post" action="/messages/{{ d.id }}" class="draft-form" data-draft enctype="multipart/form-data">
+        <label>Name <input name="title" required maxlength="60" value="{{ d.title }}"></label>
+        <label><span>Email subject <span class="dim">(optional)</span></span> <input name="subject" maxlength="150" value="{{ d.subject }}" placeholder="{{ standard_subject }}"></label>
+        <label>Message <textarea name="body" rows="5" required maxlength="1500">{{ d.body }}</textarea></label>
+        <p class="fields">Insert:
+          {% for key, what in fields.items() %}<button type="button" class="small field" data-field="{{ '{' ~ key ~ '}' }}" title="Replaced with {{ what }}">{{ '{' ~ key ~ '}' }}</button>{% endfor %}
+        </p>
+        {% if d.media_name %}
+        <div class="attached">
+          {% if d.media_kind == 'video' %}<video src="/media/{{ d.media_name }}" controls preload="metadata"></video>
+          {% else %}<a href="/media/{{ d.media_name }}" target="_blank" rel="noopener"><img src="/media/{{ d.media_name }}" alt="Attached photo" loading="lazy"></a>{% endif %}
+          <label class="check"><input type="checkbox" name="remove_media" value="1"> Remove this {{ d.media_kind }}</label>
+        </div>
+        {% endif %}
+        <label><span>{{ 'Replace it with' if d.media_name else 'Photo or video' }} <span class="dim">(optional)</span></span>
+          <input type="file" name="media" accept="image/jpeg,image/png,image/webp,video/mp4" data-photo-mb="{{ limits.photo }}" data-video-mb="{{ limits.video }}"></label>
+        <div class="preview" hidden><span class="dim">Preview for a sample lead</span><div class="bubble"></div></div>
+        <div class="end"><span class="hint">{% if d.is_default %}<span class="pill yes">Opens first</span> {% endif %}By {{ d.author or 'someone' }} · <span class="count"></span></span><button class="primary">Save changes</button></div>
+      </form>
+      <div class="draft-more">
+        {% if me.role == 'admin' %}<form method="post" action="/messages/{{ d.id }}/default"><input type="hidden" name="on" value="{{ 0 if d.is_default else 1 }}"><button class="link small">{{ 'Stop opening this first' if d.is_default else 'Open this first on every lead' }}</button></form>{% endif %}
+        <form method="post" action="/messages/{{ d.id }}/delete" onsubmit="return confirm('Delete this draft?')"><button class="link small danger">Delete</button></form>
+      </div>
+      {% else %}
+      <h3>{{ d.title }}{% if d.is_default %} <span class="pill yes">Opens first</span>{% endif %}</h3>
+      <div class="bubble">{{ d.body }}</div>
+      {% if d.media_name %}<div class="attached">{% if d.media_kind == 'video' %}<video src="/media/{{ d.media_name }}" controls preload="metadata"></video>{% else %}<a href="/media/{{ d.media_name }}" target="_blank" rel="noopener"><img src="/media/{{ d.media_name }}" alt="Attached photo" loading="lazy"></a>{% endif %}</div>{% endif %}
+      <p class="hint">By {{ d.author or 'someone' }}. Only they or an admin can change it.</p>
+      {% endif %}
+    </article>
+    {% else %}
+    <article class="panel draft">
+      <h3>Standard message</h3>
+      <div class="bubble">{{ standard }}</div>
+      <p class="hint">No drafts saved yet, so every lead starts with this one.</p>
+    </article>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

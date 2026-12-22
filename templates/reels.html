@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Reels · Lead Finder{% endblock %}
+{% block body %}
+{% if msg %}<p class="banner">{{ msg }}</p>{% endif %}
+{% if error %}<p class="banner warn">{{ error }}</p>{% endif %}
+
+<div class="reels-page">
+  <section class="panel">
+    <h2>Add a reel link</h2>
+    <form method="post" action="/reels" class="draft-form">
+      {% set known = new.category and (new.category | lower) in (categories | map('lower') | list) %}
+      {% set fresh = new.category and not known %}
+      <label>Category
+        <select name="category" class="reel-cat" required>
+          <option value="" {{ 'selected' if not new.category }} disabled>Choose a category</option>
+          {% for n in categories %}<option value="{{ n }}" {{ 'selected' if known and n | lower == new.category | lower }}>{{ n }}</option>{% endfor %}
+          <option value="__new__" {{ 'selected' if fresh }}>+ Add a new category…</option>
+        </select></label>
+      <label class="reel-cat-new" {{ 'hidden' if not fresh }}>New category name
+        <input name="category_new" maxlength="80" value="{{ new.category if fresh else '' }}" placeholder="Yoga studio"></label>
+      <label>Reel link <input name="url" inputmode="url" autocapitalize="off" required maxlength="500" value="{{ new.url or '' }}" placeholder="https://www.instagram.com/reel/…"></label>
+      <label><span>Note <span class="dim">(optional)</span></span> <input name="note" maxlength="200" value="{{ new.note or '' }}" placeholder="Short version, 30 seconds"></label>
+      <div class="end"><span class="hint"></span><button class="primary">Save link</button></div>
+    </form>
+    <p class="hint">One advertisement reel serves every business in a category, so reels are saved per category. Pick a category your leads already have, or choose "Add a new category" at the end of the list and type its name. Paste any link that opens the video: Instagram, YouTube, Google Drive. Saved links are shared with the whole team. On a lead, the message box has a "Reel link" row that puts the reel for that lead's category into the WhatsApp or email message, so a long video can be sent as a link instead of a file. Make sure the link opens for someone who is not signed in.</p>
+  </section>
+
+  <section class="reel-list">
+    <div class="head">
+      <h2>Saved reels <span class="dim">({{ reels | length }})</span></h2>
+      {% if reels | length > 5 %}<input class="reel-find" type="search" placeholder="Find a category" aria-label="Find a category">{% endif %}
+    </div>
+    {% for x in reels %}
+    <article class="panel reel-row" data-find="{{ (x.category ~ ' ' ~ x.note) | lower }}">
+      <span class="name">{{ x.category }} <span class="tag plain">{{ x.site }}</span>
+        {% if x.leads %}<a class="small" href="/?category={{ x.category | urlencode }}">{{ x.leads }} lead{{ 's' if x.leads != 1 }}</a>{% endif %}</span>
+      {% if x.note %}<span>{{ x.note }}</span>{% endif %}
+      <a class="link" href="{{ x.url }}" target="_blank" rel="noopener noreferrer">{{ x.url }}</a>
+      <div class="end">
+        <span class="hint">By {{ x.author or 'someone' }} · {{ (x.created_at or '')[:10] }}</span>
+        <button type="button" class="small reel-copy" data-url="{{ x.url }}">Copy link</button>
+        {% if x.can_edit %}<form method="post" action="/reels/{{ x.id }}/delete" onsubmit="return confirm('Delete this reel link?')"><button class="link small danger">Delete</button></form>{% endif %}
+      </div>
+    </article>
+    {% else %}
+    <article class="panel reel-row"><span class="dim">No reel links saved yet. Add the first one on the left.</span></article>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+.venv/
+__pycache__/
+.pytest_cache/
+*.log
+*.csv
+initial-admin-password.txt
+*.db.bak-*
+media/
+meta.json
+*.pem

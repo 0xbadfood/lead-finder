@@ -1,0 +1,33 @@
+{% macro n(v) %}{% if v is none %}–{% elif v >= 1000000 %}{{ '%.1f' % (v / 1000000) }}M{% elif v >= 10000 %}{{ '%.1f' % (v / 1000) }}K{% else %}{{ '{:,}'.format(v) }}{% endif %}{% endmacro %}
+<div class="ig-top">
+  <h2>Instagram</h2>
+  <span class="ig-fresh dim">{% if fetched_at %}Checked <time datetime="{{ fetched_at }}">{{ fetched_at[:16] | replace('T', ' ') }}</time> · {% endif %}<button type="button" class="link small ig-refresh">Refresh</button></span>
+</div>
+{% if note %}<p class="hint">{{ note }}</p>{% endif %}
+{% if p %}
+<div class="ig-head">
+  {% if p.picture %}<img class="ig-avatar" src="{{ p.picture }}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.hidden=true">{% endif %}
+  <div class="ig-who">
+    <strong>{{ p.name or p.username }}</strong>
+    <a href="https://www.instagram.com/{{ p.username }}/" target="_blank" rel="noopener noreferrer">@{{ p.username }}</a>
+  </div>
+</div>
+<div class="ig-stats">
+  <div><b>{{ n(p.media_count) }}</b><span>posts</span></div>
+  <div><b>{{ n(p.followers) }}</b><span>followers</span></div>
+  <div><b>{{ n(p.following) }}</b><span>following</span></div>
+</div>
+{% if p.bio %}<p class="ig-bio">{{ p.bio }}</p>{% endif %}
+{% if p.website %}<p class="ig-site"><a href="{{ p.website }}" target="_blank" rel="noopener noreferrer">{{ p.website | replace('https://', '') | replace('http://', '') }}</a></p>{% endif %}
+{% if p.posts %}
+<div class="ig-grid">
+  {% with posts = p.posts %}{% include '_ig_posts.html' %}{% endwith %}
+</div>
+<p class="hint ig-foot"><span class="ig-count">Showing the latest {{ p.posts | length }} of {{ n(p.media_count) }} posts.</span> Tap one to open it on Instagram.
+  {% if p.after %}<button type="button" class="small ig-more" data-after="{{ p.after }}">Show more</button>{% endif %}</p>
+{% else %}<p class="empty">No posts yet.</p>{% endif %}
+{% elif unavailable %}
+<p class="empty">Instagram does not share <a href="https://www.instagram.com/{{ handle }}/" target="_blank" rel="noopener noreferrer">@{{ handle }}</a> with us. The account is personal, private, or the handle is wrong.</p>
+{% elif not note %}
+<p class="empty">Nothing to show yet.</p>
+{% endif %}

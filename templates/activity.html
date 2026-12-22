@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Activity · Lead Finder{% endblock %}
+{% block body %}
+{% if admin %}
+<h2>Google cost, {{ cost.month }}</h2>
+<section class="stats">
+  <div><b>{{ '{:,}'.format(cost.calls) }}</b><span>Google calls this month</span></div>
+  <div><b>{{ '{:,}'.format(cost.free_left) }}<small> / {{ '{:,}'.format(cost.free) }}</small></b><span>free calls left</span></div>
+  <div><b>{{ '{:,}'.format(cost.billable) }}</b><span>paid calls</span></div>
+  <div><b>${{ '%.2f' | format(cost.cost) }}</b><span>estimated bill</span></div>
+</section>
+<div class="meter" role="img" aria-label="{{ cost.calls }} of {{ cost.free }} free Google calls used this month"><span style="width: {{ cost.pct }}%"></span></div>
+<p class="hint">
+  {% if cost.free_left %}About {{ '{:,}'.format(cost.searches_left) }} more full searches fit in this month's free allowance (a search is 1 to 3 calls).
+  {% else %}The free allowance is used up; each further call costs about ${{ '%.3f' | format(cost.per_call) }}.{% endif %}
+  After the free calls, the price is ${{ '%.2f' | format(cost.price) }} per 1,000 calls (${{ '%.3f' | format(cost.per_call) }} each).
+</p>
+{% if cost.by_user %}
+<div class="scroll"><table class="plain"><thead><tr><th>User</th><th class="num">Calls this month</th><th class="num">Share</th></tr></thead><tbody>
+{% for u in cost.by_user %}<tr><td>{{ u.username }}</td><td class="num">{{ u.calls }}</td><td class="num">{{ (u.calls * 100 / cost.calls) | round | int if cost.calls else 0 }}%</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+<p class="hint">This is an estimate from this app's own counter, not Google's bill. It counts only calls made through this app, and assumes {{ '{:,}'.format(cost.free) }} free calls a month at ${{ '%.2f' | format(cost.price) }} per 1,000. Change those with GOOGLE_FREE_CALLS_PER_MONTH and GOOGLE_PRICE_PER_1000_USD in .env. The real figure is in Google Cloud Console under Billing → Reports.</p>
+
+{% if ig_use and ig_use.on %}
+<h2>Instagram usage</h2>
+<section class="stats">
+  <div><b>Free</b><span>Instagram lookups cost nothing</span></div>
+  <div><b>{{ ig_use.today }}<small> / {{ caps.instagram }}</small></b><span>lookups today (our own cap)</span></div>
+  <div><b>{% if ig_use.pct is defined %}{{ 100 - ig_use.pct }}%{% else %}–{% endif %}</b><span>of Meta's hourly allowance left</span></div>
+</section>
+{% if ig_use.pct is defined %}
+<div class="meter" role="img" aria-label="{{ ig_use.pct }}% of Meta's hourly allowance used"><span style="width: {{ ig_use.pct }}%"></span></div>
+<p class="hint">Meta reported {{ ig_use.pct }}% used at <time datetime="{{ ig_use.at }}">{{ ig_use.at[:16] | replace('T', ' ') }}</time>. The allowance covers the last 60 minutes and refills by itself. Meta gives a percentage, not a number of calls.</p>
+{% else %}
+<p class="hint">Meta's figure appears here after the next Instagram lookup (open a lead that has a handle).</p>
+{% endif %}
+{% endif %}
+
+<h2>API calls today</h2>
+<section class="stats">
+  {% for service, cap in caps.items() %}
+  <div><b>{{ today[service] }}<small> / {{ cap }}</small></b><span>{{ service }}</span></div>
+  {% endfor %}
+</section>
+<p class="hint">Work stops cleanly when a daily cap is reached. Change caps with DAILY_CAP_PLACES, DAILY_CAP_INSTAGRAM and DAILY_CAP_WEBSITE in .env. Places searches are reused for {{ cache[0] }} days and Instagram profiles for {{ cache[1] }} days.</p>
+
+<div class="cols">
+<section>
+  <h2>Recent job log</h2>
+  {% if job.log %}<pre class="log">{% for line in job.log %}{{ line }}
+{% endfor %}</pre>{% else %}<p class="empty">Nothing has run since the app started.</p>{% endif %}
+</section>
+<section>
+  <h2>Calls per day (last 14 days)</h2>
+  {% if usage %}
+  <div class="scroll"><table class="plain"><thead><tr><th>Day</th><th>Service</th><th class="num">Calls</th></tr></thead><tbody>
+  {% for u in usage %}<tr><td>{{ u.day }}</td><td>{{ u.service }}</td><td class="num">{{ u.calls }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p class="hint">All time: {% for t in totals %}{{ t.service }} {{ t.calls }}{{ ', ' if not loop.last }}{% endfor %}</p>
+  {% else %}<p class="empty">No API calls yet.</p>{% endif %}
+</section>
+</div>
+
+{% endif %}
+<h2>{{ 'Team activity' if admin else 'My activity' }}</h2>
+{% if events %}
+<div class="scroll"><table class="plain"><thead><tr><th>When (UTC)</th><th>Who</th><th>Lead</th><th>What</th></tr></thead><tbody>
+{% for e in events %}<tr>
+  <td>{{ e.at[:16] | replace('T', ' ') }}</td><td>{{ e.username or '–' }}</td><td>{{ e.lead }}</td>
+  <td>{{ e.action }}{{ ' ' ~ e.detail if e.detail }}</td>
+</tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="empty">{{ 'Nobody has' if admin else 'You have not' }} taken or updated a lead yet.</p>{% endif %}
+
+<h2>{{ 'Searches' if admin else 'My searches' }}</h2>
+{% if searches %}
+<div class="scroll"><table class="plain"><thead><tr><th>When</th><th>By</th><th>Category</th><th>City</th><th class="num">Results</th><th class="num">API calls</th><th></th></tr></thead><tbody>
+{% for s in searches %}<tr>
+  <td>{{ s.ran_at[:16] | replace('T', ' ') }}</td><td>{{ s.username or '–' }}</td><td>{{ s.category }}</td><td>{{ s.city }}</td>
+  <td class="num">{{ s.result_count }}</td><td class="num">{{ s.api_calls }}</td>
+  <td><a href="/?city={{ s.city | urlencode }}&category={{ s.category | urlencode }}">View leads</a></td>
+</tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="empty">{{ 'No searches yet.' if admin else 'You have not run a search yet.' }}</p>{% endif %}
+
+<h2>Scoring{{ '' if ig else ' (Google only)' }}</h2>
+{% if not ig %}
+<div class="scroll"><table class="plain"><thead><tr><th>Check</th><th class="num">Points</th></tr></thead><tbody>
+<tr><td>Phone number available</td><td class="num">{{ g.phone_points }}</td></tr>
+<tr><td>Instagram handle found</td><td class="num">{{ g.handle_points }}</td></tr>
+<tr><td>Between {{ g.reviews_min }} and {{ g.reviews_max }} Google reviews</td><td class="num">{{ g.reviews_points }}</td></tr>
+<tr><td>Google rating {{ g.rating_min }} or higher</td><td class="num">{{ g.rating_points }}</td></tr>
+</tbody></table></div>
+<p class="hint">Instagram lookups are switched off, so leads are scored on Google data alone. Thresholds live in the GOOGLE_SCORING block of config.py. Adding IG_USER_ID and IG_ACCESS_TOKEN to .env switches to the Instagram score.</p>
+{% else %}
+<div class="scroll"><table class="plain"><thead><tr><th>Check</th><th class="num">Points</th></tr></thead><tbody>
+<tr><td>Followers between {{ '{:,}'.format(scoring.followers_min) }} and {{ '{:,}'.format(scoring.followers_max) }}</td><td class="num">{{ scoring.followers_points }}</td></tr>
+<tr><td>Newest post within {{ scoring.fresh_days }} days</td><td class="num">{{ scoring.fresh_points }}</td></tr>
+<tr><td>Engagement {{ scoring.engagement_low }}–{{ scoring.engagement_high }}% ({{ scoring.engagement_points_above }} if above, 0 if below)</td><td class="num">{{ scoring.engagement_points }}</td></tr>
+<tr><td>At most {{ scoring.max_reels }} reels among the last {{ scoring.recent_posts }} posts</td><td class="num">{{ scoring.reels_points }}</td></tr>
+<tr><td>Phone number available</td><td class="num">{{ scoring.phone_points }}</td></tr>
+</tbody></table></div>
+<p class="hint">Thresholds live in the SCORING block of config.py. After changing them, restart and press Re-score on the Leads page.</p>
+{% endif %}
+{% endblock %}

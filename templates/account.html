@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Profile · Lead Finder{% endblock %}
+{% block body %}
+{% set u = request.state.user %}
+{% if u.must_change %}
+<form method="post" action="/account" class="card narrow">
+  <h1>Choose a new password</h1>
+  <p class="hint">You signed in with a temporary password. Pick your own to continue.</p>
+  <label for="current">Temporary password</label>
+  <input id="current" name="current" type="password" autocomplete="current-password" required autofocus>
+  <label for="new">New password (at least 8 characters)</label>
+  <input id="new" name="new" type="password" autocomplete="new-password" minlength="8" required>
+  <label for="again">New password again</label>
+  <input id="again" name="again" type="password" autocomplete="new-password" minlength="8" required>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <button class="primary">Save password</button>
+</form>
+{% else %}
+<div class="profile">
+  <section class="panel who-card">
+    <div class="avatar" aria-hidden="true">{{ sender[:1] | upper }}</div>
+    <div>
+      <h1>{{ sender }}</h1>
+      <p class="dim">{% if u.full_name %}Username {{ u.username }} · {% endif %}{{ 'Admin' if p.admin else 'Member' }}{% if p.since %} · joined {{ p.since }}{% endif %}</p>
+    </div>
+  </section>
+
+  <section class="panel" id="details">
+    <h2>My details</h2>
+    {% if saved %}<p class="banner">Saved.</p>{% endif %}
+    <form method="post" action="/account/profile" class="stack">
+      <label for="full_name">Name</label>
+      <input id="full_name" name="full_name" maxlength="60" autocomplete="name" value="{{ form.full_name }}" placeholder="{{ u.username }}">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" maxlength="120" autocomplete="email" value="{{ form.email }}">
+      <label for="phone">Phone number</label>
+      <input id="phone" name="phone" type="tel" maxlength="30" autocomplete="tel" value="{{ form.phone }}" placeholder="+91 98765 43210">
+      {% if profile_error %}<p class="error">{{ profile_error }}</p>{% endif %}
+      <button class="primary">Save details</button>
+    </form>
+    <p class="hint">Your name signs the messages you send: it replaces {me} in every draft. You still sign in as {{ u.username }}. Email and phone can be put into a draft with {my_email} and {my_phone}; admins can see them on the Users page.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Google search</h2>
+    {% if p.admin %}
+      <p><span class="pill yes">Allowed</span> No personal daily limit.</p>
+      <dl class="facts">
+        <div><dt>Your calls today</dt><dd>{{ p.used }}</dd></div>
+        <div><dt>Team calls today</dt><dd>{{ p.team_used }} <small>/ {{ p.team_cap }}</small></dd></div>
+      </dl>
+    {% elif not p.can_search %}
+      <p><span class="pill no">Not allowed</span></p>
+      <p class="hint">You cannot run searches yet. An admin can turn this on for you.</p>
+    {% else %}
+      <p><span class="pill yes">Allowed</span></p>
+      <dl class="facts">
+        <div><dt>Daily limit</dt><dd>{{ p.limit }} <small>calls</small></dd></div>
+        <div><dt>Used today</dt><dd>{{ p.used }}</dd></div>
+        <div><dt>Left today</dt><dd>{{ p.left }}</dd></div>
+      </dl>
+      <div class="meter" role="img" aria-label="{{ p.used }} of {{ p.limit }} Google calls used today"><span style="width: {{ p.pct }}%"></span></div>
+      <p class="hint">One search uses 1 to 3 Google calls. The count starts again each day. Only an admin can change the limit.</p>
+    {% endif %}
+    <dl class="facts">
+      <div><dt>Searches you have run</dt><dd>{{ p.searches.n }}</dd></div>
+      <div><dt>Google calls, all time</dt><dd>{{ p.searches.calls }}</dd></div>
+      <div><dt>Last search</dt><dd class="text">{{ p.searches.last[:10] if p.searches.last else 'never' }}</dd></div>
+    </dl>
+    <p><a href="/activity">See my searches</a></p>
+  </section>
+
+  <section class="panel">
+    <h2>My leads</h2>
+    <dl class="facts">
+      <div><dt>Assigned to me</dt><dd>{{ p.leads.total }}</dd></div>
+      <div><dt>New</dt><dd>{{ p.leads.new }}</dd></div>
+      <div><dt>Contacted</dt><dd>{{ p.leads.contacted }}</dd></div>
+      <div><dt>Replied</dt><dd>{{ p.leads.replied }}</dd></div>
+      <div><dt>Not interested</dt><dd>{{ p.leads.not_interested }}</dd></div>
+    </dl>
+    <p><a href="/?assigned=me">Open my leads</a></p>
+  </section>
+
+  <section class="panel" id="password">
+    <h2>Change password</h2>
+    {% if done %}<p class="banner">Password changed. Your other sessions were signed out.</p>{% endif %}
+    <form method="post" action="/account" class="stack">
+      <label for="current">Current password</label>
+      <input id="current" name="current" type="password" autocomplete="current-password" required>
+      <label for="new">New password (at least 8 characters)</label>
+      <input id="new" name="new" type="password" autocomplete="new-password" minlength="8" required>
+      <label for="again">New password again</label>
+      <input id="again" name="again" type="password" autocomplete="new-password" minlength="8" required>
+      {% if error %}<p class="error">{{ error }}</p>{% endif %}
+      <button class="primary">Save password</button>
+    </form>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

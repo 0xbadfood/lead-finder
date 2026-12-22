@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<p class="banner">{{ msg }}</p>{% endif %}
+
+{% set filtered = f.status or f.assigned or f.website or f.handle or f.q or f.city or f.category or f.min_score %}
+<nav class="chips" aria-label="Quick filters">
+  {% for key, value, count, label in [
+      ('', '', counts.total, 'All leads'), ('status', 'new', counts.new, 'New'), ('status', 'contacted', counts.contacted, 'Contacted'),
+      ('status', 'replied', counts.replied, 'Replied'), ('assigned', 'me', counts.mine, 'Mine'),
+      ('assigned', 'none', counts.unassigned, 'Unassigned'), ('website', 'own', counts.own_site, 'Have a website'),
+      ('handle', 'no', counts.no_handle, 'Need a handle')] %}
+  {% set on = (f[key] == value) if key else not filtered %}
+  <a href="/{{ ('?' ~ key ~ '=' ~ value) if key }}" class="chip{{ ' on' if on }}{{ ' s-' ~ value if key == 'status' }}" {% if on %}aria-current="true"{% endif %}><b>{{ count or 0 }}</b><span>{{ label }}</span></a>
+  {% endfor %}
+</nav>
+
+<section class="actions">
+  <details {% if not counts.total %}open{% endif %}>
+    <summary>Find businesses</summary>
+    {% if me.role != 'admin' and not me.can_search %}
+    <p class="hint">You do not have search access. An admin can turn it on for you on the Users page.</p>
+    {% else %}
+    <form method="post" action="/search" class="row">
+      <label>Category <input name="category" placeholder="candle business" required maxlength="80"></label>
+      <label>City <input name="city" placeholder="Bengaluru" required maxlength="80"></label>
+      <button class="primary" {{ 'disabled' if calls_left == 0 or cap_left == 0 }}>Search</button>
+    </form>
+    <p class="hint">
+      {% if calls_left is not none %}<b>{{ calls_left }} of your {{ me.google_limit }} Google calls left today.</b>{% else %}<b>{{ cap_left }} Google calls left today for the whole team.</b>{% endif %}
+      One city per search (a country gives poor results). Each search uses 1 to 3 calls and is not repeated for 30 days.
+    </p>
+    {% endif %}
+  </details>
+  <details>
+    <summary>Add a lead</summary>
+    <form method="post" action="/new-lead" class="new-lead">
+      <label>Business name <input name="name" required maxlength="200"></label>
+      <label>Phone <input name="phone" type="tel" maxlength="40" placeholder="98765 43210"></label>
+      <label>Email <input name="email" type="email" maxlength="120" placeholder="hello@example.com"></label>
+      <label>Instagram handle <input name="handle" maxlength="120" placeholder="@handle or profile link"></label>
+      <label>Website <input name="website" maxlength="300" placeholder="example.com"></label>
+      <label>Category <input name="category" maxlength="80" placeholder="candle business"></label>
+      <label>City <input name="city" maxlength="80" placeholder="Bengaluru"></label>
+      <label class="wide">Address <input name="address" maxlength="300"></label>
+      <label class="wide">First note <textarea name="note" rows="2" maxlength="2000" placeholder="Where you found them, why they are a good fit…"></textarea></label>
+      <div class="wide end">
+        <label class="check"><input type="checkbox" name="mine" value="1" checked> Assign it to me</label>
+        <button class="primary">Add lead</button>
+      </div>
+    </form>
+    <p class="hint">Only the name is required. For a number outside {{ default_country }}, start it with the country code, like +1 208 555 0134.</p>
+  </details>
+  <details>
+    <summary>Paste Instagram handles</summary>
+    <form method="post" action="/handles">
+      <textarea name="text" rows="5" required placeholder="one per line: handle, name, phone&#10;glowwick.candles, Glow Wick, 98765 43210&#10;https://instagram.com/another_shop"></textarea>
+      <div class="row">
+        <label>Category <input name="category" maxlength="80"></label>
+        <label>City <input name="city" maxlength="80"></label>
+        <button class="primary">Add leads</button>
+      </div>
+    </form>
+    <p class="hint">Name and phone are optional. Handles already in the list are skipped.</p>
+  </details>
+  <div class="buttons">
+    <form method="post" action="/refresh">{% if ig %}<button title="Look for missing handles and fetch Instagram stats that are missing or older than 7 days">Refresh profiles</button>{% else %}<button title="Check websites that have not been checked yet for an Instagram link">Find missing handles</button>{% endif %}</form>
+    <form method="post" action="/rescore"><button title="Apply the current thresholds without calling any API">Re-score</button></form>
+    <a class="button" href="/export.csv{{ '?' ~ export_qs if export_qs }}">Export CSV</a>
+  </div>
+</section>
+
+<form method="get" class="filters" id="filters">
+  <input type="search" name="q" value="{{ f.q or '' }}" placeholder="Search name, handle, phone, email, notes">
+  <button type="button" class="filter-toggle" aria-expanded="false">Filters</button>
+  <div class="fx">
+  <select name="city"><option value="">All cities</option>{% for c in cities %}<option {{ 'selected' if f.city == c }}>{{ c }}</option>{% endfor %}</select>
+  <select name="category"><option value="">All categories</option>{% for c in categories %}<option {{ 'selected' if f.category == c }}>{{ c }}</option>{% endfor %}</select>
+  <select name="status"><option value="">All statuses</option>{% for s in statuses %}<option {{ 'selected' if f.status == s }}>{{ s }}</option>{% endfor %}</select>
+  <select name="handle">
+    <option value="">Handle: any</option>
+    <option value="yes" {{ 'selected' if f.handle == 'yes' }}>Has handle</option>
+    <option value="no" {{ 'selected' if f.handle == 'no' }}>Needs handle</option>
+  </select>
+  <select name="assigned">
+    <option value="">Owner: anyone</option>
+    <option value="me" {{ 'selected' if f.assigned == 'me' }}>Mine</option>
+    <option value="none" {{ 'selected' if f.assigned == 'none' }}>Unassigned</option>
+    {% for t in team if t.id != me.id %}<option value="{{ t.id }}" {{ 'selected' if f.assigned == t.id|string }}>{{ t.username }}</option>{% endfor %}
+  </select>
+  <select name="website">
+    <option value="">Website: any</option>
+    <option value="own" {{ 'selected' if f.website == 'own' }}>Has own website</option>
+    <option value="social" {{ 'selected' if f.website == 'social' }}>Social page only</option>
+    <option value="none" {{ 'selected' if f.website == 'none' }}>No website</option>
+  </select>
+  <label class="inline">Min score <input type="number" name="min_score" min="0" max="100" value="{{ f.min_score or '' }}"></label>
+  <label class="inline"><input type="checkbox" name="hide_trade" value="1" {{ 'checked' if f.hide_trade == '1' }}> Hide trade</label>
+  <label class="inline"><input type="checkbox" name="show_skipped" value="1" {{ 'checked' if f.show_skipped == '1' }}> Show skipped</label>
+  <select name="sort">
+    {% for key, label in ([('score','Sort: score'),('followers','Sort: followers'),('recent','Sort: latest post')] if ig else [('score','Sort: score'),('reviews','Sort: reviews'),('rating','Sort: rating')]) + [('newest','Sort: newest lead'),('name','Sort: name')] %}
+    <option value="{{ key }}" {{ 'selected' if f.sort == key }}>{{ label }}</option>{% endfor %}
+  </select>
+  <select name="per_page" aria-label="Leads per page">{% for n in page_sizes %}<option value="{{ n }}" {{ 'selected' if per_page == n }}>{{ n }} per page</option>{% endfor %}</select>
+  <button>Apply</button>
+  <a href="/" class="clear">Clear</a>
+  </div>
+</form>
+
+{% if rows %}
+{% macro pager() %}
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a href="{{ page_base }}{{ page - 1 }}">‹ Previous</a>{% else %}<span class="off">‹ Previous</span>{% endif %}
+  {% set ns = namespace(gap=false) %}
+  {% for n in range(1, pages + 1) %}
+    {% if n == 1 or n == pages or (n - page) | abs <= 2 %}
+      {% set ns.gap = false %}
+      {% if n == page %}<span class="cur" aria-current="page">{{ n }}</span>{% else %}<a href="{{ page_base }}{{ n }}">{{ n }}</a>{% endif %}
+    {% elif not ns.gap %}{% set ns.gap = true %}<span class="off">…</span>
+    {% endif %}
+  {% endfor %}
+  {% if page < pages %}<a href="{{ page_base }}{{ page + 1 }}">Next ›</a>{% else %}<span class="off">Next ›</span>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+<div class="listbar">
+  <p class="count">{% if total > rows|length %}{{ first }}–{{ first + rows|length - 1 }} of {% endif %}{{ total }} lead{{ 's' if total != 1 }}</p>
+  {{ pager() }}
+</div>
+<div class="table-wrap cards">
+<table class="leads">
+<thead><tr>
+  <th class="num">#</th><th class="num">Score</th><th>Business</th><th>Website and Instagram</th>
+  {% if ig %}<th class="num">Followers</th><th class="num">Last post</th><th class="num">Eng.</th><th class="num">Reels</th>
+  {% else %}<th>Rating</th>{% endif %}
+  <th>Phone</th><th>Owner</th><th>Notes</th><th>Status</th>
+</tr></thead>
+<tbody>
+{% for r in rows %}
+<tr data-id="{{ r.id }}" class="{{ 'muted' if r.status in ('skip', 'not interested') }}">
+  <td class="num dim c-rank">{{ r.rank }}</td>
+  <td class="num c-score"><span class="score {{ 'hi' if (r.score or 0) >= 70 else 'mid' if (r.score or 0) >= 40 else 'lo' }}">{{ r.score if r.score is not none else '–' }}</span></td>
+  <td class="biz">
+    <div class="name">
+      <a href="/leads/{{ r.id }}" class="open">{{ r.name }}</a>
+      {% if r.tag %}<span class="tag" title="The name suggests a manufacturer, wholesaler or studio, not a shop">{{ r.tag }}</span>{% endif %}
+      {% if r.source == 'manual' %}<span class="tag plain" title="Added by hand, not from a Google search">manual</span>{% endif %}
+    </div>
+    <div class="sub">
+      {% if r.category or r.city %}{{ r.category }}{{ ' · ' if r.category and r.city }}{{ r.city }}{% endif %}
+      {% if ig and r.rating %} · ★ {{ r.rating }} ({{ r.reviews or 0 }}){% endif %}
+    </div>
+    {% if r.address %}<div class="sub addr" title="{{ r.address }}">{{ r.address }}</div>{% endif %}
+    {% if r.reasons %}<div class="why">{{ r.reasons }}</div>{% endif %}
+  </td>
+  <td class="online" data-label="Website and Instagram">
+  <div class="site">
+    {% if r.site_kind == 'none' %}<span class="pill no">No website</span>
+    {% else %}
+      <span class="pill {{ 'yes' if r.site_kind == 'own' else 'soc' }}">{{ 'Website' if r.site_kind == 'own' else 'Social only' }}</span>
+      <a href="{{ r.website }}" target="_blank" rel="noopener noreferrer" title="{{ r.website }}">{{ r.site_host }}</a>
+    {% endif %}
+  </div>
+  <div class="handle">
+    {% if r.handle %}
+      <span class="view"><a href="https://www.instagram.com/{{ r.handle }}/" target="_blank" rel="noopener noreferrer">@{{ r.handle }}</a>
+      {% if r.can_edit %}<button type="button" class="link small edit-handle pencil" title="Change handle" aria-label="Change handle">✎</button>{% endif %}</span>
+    {% endif %}
+    {% if r.can_edit %}
+    <span class="edit" {% if r.handle %}hidden{% endif %}>
+      <input class="handle-input" value="{{ r.handle or '' }}" placeholder="paste handle" maxlength="80" aria-label="Instagram handle for {{ r.name }}">
+      <button type="button" class="small save-handle">Save</button>
+    </span>
+    {% elif not r.handle %}<span class="dim">No Instagram yet</span>{% endif %}
+  </div>
+  </td>
+  {% if ig %}
+  <td class="num" data-label="Followers">{{ '{:,}'.format(r.followers) if r.followers is not none else '–' }}</td>
+  <td class="num" data-label="Last post">{{ r.days_since_post ~ 'd' if r.days_since_post is not none else '–' }}</td>
+  <td class="num" data-label="Engagement">{{ r.engagement_pct ~ '%' if r.engagement_pct is not none else '–' }}</td>
+  <td class="num" data-label="Reels">{% if r.recent_posts is not none %}{{ r.reels_in_recent }}/{{ r.recent_posts }}{% else %}–{% endif %}</td>
+  {% else %}
+  <td class="rating" data-label="Rating">{% if r.rating is not none %}<span class="star">★</span> {{ r.rating }} <span class="dim">({{ '{:,}'.format(r.reviews or 0) }})</span>{% else %}<span class="dim">–</span>{% endif %}</td>
+  {% endif %}
+  <td class="phone" data-label="Phone">{% if r.phone %}<a href="tel:{{ r.phone | replace(' ', '') }}">{{ r.phone }}</a>{% else %}–{% endif %}{% if r.email %}<a class="sub mail-link" href="/leads/{{ r.id }}#mail" title="{{ r.email }}">{{ r.email }}</a>{% endif %}</td>
+  <td class="owner" data-label="Owner">
+    {% if me.role == 'admin' %}
+      <select class="assign{{ ' none' if r.assigned_to is none }}" aria-label="Owner of {{ r.name }}">
+        <option value="">Unassigned</option>
+        {% for t in team if t.active or t.id == r.assigned_to %}<option value="{{ t.id }}" {{ 'selected' if t.id == r.assigned_to }}>{{ t.username }}{{ ' (you)' if t.id == me.id }}</option>{% endfor %}
+      </select>
+    {% elif r.assigned_to is none %}
+      <button type="button" class="small primary take">Take</button>
+    {% elif r.assigned_to == me.id %}
+      <span class="pill yes">You</span> <button type="button" class="link small release">release</button>
+    {% else %}
+      <span class="pill who">{{ r.owner }}</span>
+    {% endif %}
+  </td>
+  <td class="c-notes" data-label="Notes">
+    <a href="/leads/{{ r.id }}#latest" class="note-link">{% if r.note_count %}<span class="note-preview">{{ r.notes }}</span> <span class="tag plain">{{ r.note_count }}</span>{% else %}<span class="dim">{{ 'Add a note' if r.can_edit else '–' }}</span>{% endif %}</a>
+  </td>
+  <td class="c-status" data-label="Status">{% if not r.can_edit %}<span class="pill st" data-s="{{ r.status }}">{{ r.status }}</span>{% else %}<select class="status" data-s="{{ r.status }}" aria-label="Status for {{ r.name }}">{% for s in statuses %}<option {{ 'selected' if r.status == s }}>{{ s }}</option>{% endfor %}</select>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<div class="listbar bottom">{{ pager() }}</div>
+{% elif counts.total %}
+<p class="empty">No leads match these filters. <a href="/">Clear filters</a></p>
+{% else %}
+<p class="empty">No leads yet. Run a search or paste Instagram handles above.</p>
+{% endif %}
+<div id="toast" class="toast" hidden></div>
+{% endblock %}

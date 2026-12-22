@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}{{ r.name }} · Lead Finder{% endblock %}
+{% block body %}
+{% if msg %}<p class="banner">{{ msg }}</p>{% endif %}
+<p class="back"><a href="/" id="back">← Back to leads</a></p>
+<div class="lead-page" data-id="{{ r.id }}">
+  <section class="panel lead-info">
+    <div class="lead-head">
+      <div>
+        <h1>{{ r.name }}{% if r.tag %} <span class="tag">{{ r.tag }}</span>{% endif %}{% if r.source == 'manual' %} <span class="tag plain">manual</span>{% endif %}</h1>
+        <p class="dim">{{ r.category }}{{ ' · ' if r.category and r.city }}{{ r.city }}</p>
+      </div>
+      <span class="score big {{ 'hi' if (r.score or 0) >= 70 else 'mid' if (r.score or 0) >= 40 else 'lo' }}" title="Score">{{ r.score if r.score is not none else '–' }}</span>
+    </div>
+    {% if r.reasons %}<p class="why">{{ r.reasons }}</p>{% endif %}
+
+    <div class="lead-controls">
+      <label>Status
+        {% if r.can_edit %}<select class="status" data-s="{{ r.status }}" aria-label="Status">{% for s in statuses %}<option {{ 'selected' if r.status == s }}>{{ s }}</option>{% endfor %}</select>
+        {% else %}<span class="value"><span class="pill st" data-s="{{ r.status }}">{{ r.status }}</span></span>{% endif %}
+      </label>
+      <label>Owner
+        {% if me.role == 'admin' %}
+          <select class="assign{{ ' none' if r.assigned_to is none }}" aria-label="Owner">
+            <option value="">Unassigned</option>
+            {% for t in team if t.active or t.id == r.assigned_to %}<option value="{{ t.id }}" {{ 'selected' if t.id == r.assigned_to }}>{{ t.username }}{{ ' (you)' if t.id == me.id }}</option>{% endfor %}
+          </select>
+        {% elif r.assigned_to is none %}<button type="button" class="primary take">Take this lead</button>
+        {% elif r.assigned_to == me.id %}<span class="value"><span class="pill yes">You</span> <button type="button" class="link small release">release</button></span>
+        {% else %}<span class="value">{{ r.owner }}</span>{% endif %}
+      </label>
+    </div>
+
+    <dl class="details">
+      <div><dt>Phone</dt><dd>{% if r.phone %}<a class="tel" href="tel:{{ r.phone | replace(' ', '') }}">{{ r.phone }}</a>{% else %}<span class="dim">none</span>{% endif %}</dd></div>
+      <div><dt>Email</dt><dd class="email">
+        {% if r.email %}<span class="view"><a href="mailto:{{ r.email }}">{{ r.email }}</a>
+          {% if r.can_edit %}<button type="button" class="link small edit-email pencil" title="Change email" aria-label="Change email">✎</button>{% endif %}</span>{% endif %}
+        {% if r.can_edit %}<span class="edit" {% if r.email %}hidden{% endif %}>
+          <input class="email-input" type="email" value="{{ r.email or '' }}" placeholder="add email" maxlength="120" aria-label="Email address">
+          <button type="button" class="small save-email">Save</button></span>
+        {% elif not r.email %}<span class="dim">none</span>{% endif %}
+      </dd></div>
+      <div><dt>Website</dt><dd>
+        {% if r.site_kind == 'none' %}<span class="pill no">No website</span>
+        {% else %}<span class="pill {{ 'yes' if r.site_kind == 'own' else 'soc' }}">{{ 'Website' if r.site_kind == 'own' else 'Social only' }}</span>
+          <a href="{{ r.website }}" target="_blank" rel="noopener noreferrer">{{ r.site_host }}</a>{% endif %}
+      </dd></div>
+      <div><dt>Instagram</dt><dd class="handle">
+        {% if r.handle %}<span class="view"><a href="https://www.instagram.com/{{ r.handle }}/" target="_blank" rel="noopener noreferrer">@{{ r.handle }}</a>
+          {% if r.can_edit %}<button type="button" class="link small edit-handle pencil" title="Change handle" aria-label="Change handle">✎</button>{% endif %}</span>{% endif %}
+        {% if r.can_edit %}<span class="edit" {% if r.handle %}hidden{% endif %}>
+          <input class="handle-input" value="{{ r.handle or '' }}" placeholder="paste handle" maxlength="80" aria-label="Instagram handle">
+          <button type="button" class="small save-handle">Save</button></span>
+        {% elif not r.handle %}<span class="dim">none</span>{% endif %}
+      </dd></div>
+      <div><dt>Google rating</dt><dd>{% if r.rating %}★ {{ r.rating }} <span class="dim">({{ '{:,}'.format(r.reviews or 0) }} reviews)</span>{% else %}<span class="dim">none</span>{% endif %}</dd></div>
+      {% if ig and r.followers is not none %}
+      <div><dt>Followers</dt><dd>{{ '{:,}'.format(r.followers) }}</dd></div>
+      <div><dt>Last post</dt><dd>{{ r.days_since_post ~ ' days ago' if r.days_since_post is not none else '–' }}</dd></div>
+      <div><dt>Engagement</dt><dd>{{ r.engagement_pct ~ '%' if r.engagement_pct is not none else '–' }}</dd></div>
+      <div><dt>Reels in recent posts</dt><dd>{{ r.reels_in_recent }}/{{ r.recent_posts }}</dd></div>
+      {% endif %}
+      <div class="wide"><dt>Address</dt><dd>{{ r.address or '–' }}
+        {% if r.place_id %}<a href="https://www.google.com/maps/place/?q=place_id:{{ r.place_id | urlencode }}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>{% endif %}</dd></div>
+      <div><dt>Added</dt><dd>{{ (r.created_at or '')[:10] }} <span class="dim">· {{ 'Google search' if r.source == 'places' else 'by hand' }}</span></dd></div>
+    </dl>
+
+    {% if r.can_edit %}
+    <div class="wa" id="wa" data-number="{{ r.wa_number }}">
+      <h2>Message</h2>
+      {% if drafts %}
+      <label class="wa-pick">Draft
+        <select class="wa-draft" aria-label="Saved draft">
+          {% for d in drafts %}<option data-text="{{ d.text }}" data-subject="{{ d.subject }}" data-media="{{ d.media or '' }}" data-kind="{{ d.kind or '' }}" {{ 'selected' if loop.first }}>{{ d.title }}</option>{% endfor %}
+        </select>
+        <a href="/messages" class="small">Edit drafts</a>
+      </label>
+      {% else %}<p class="hint">Using the standard message. <a href="/messages">Write your own drafts</a></p>{% endif %}
+      <textarea class="wa-text" rows="5" maxlength="1500" aria-label="Message">{{ r.wa_draft }}</textarea>
+      <div class="wa-pick wa-reels">Reel link
+        {% if reels %}
+        <select class="wa-reel" aria-label="Saved reel link">
+          {% for x in reels %}<option value="{{ x.url }}">{{ 'This category: ' if x.own }}{{ x.label }}</option>{% endfor %}
+        </select>
+        <button type="button" class="small wa-reel-add">Add to message</button>
+        {% else %}<span class="dim">none saved yet</span>{% endif %}
+        <a href="/reels?category={{ (r.category or '') | urlencode }}" class="small">{{ 'Add a reel link' if not reels else 'New' }}</a>
+      </div>
+      <div class="wa-media" hidden>
+        <div class="wa-thumb"></div>
+        <div class="wa-media-how">
+          <b class="wa-media-title"></b>
+          <span class="hint">WhatsApp opens with the text only. Add the file in the chat yourself: <span class="for-photo">copy the photo and paste it into the chat, or </span>download it and drop it in.</span>
+          <span class="wa-media-buttons">
+            <button type="button" class="small wa-copy for-photo">Copy photo</button>
+            <a class="button small wa-download" href="#">Download</a>
+            <button type="button" class="small wa-share" hidden>Share…</button>
+          </span>
+        </div>
+      </div>
+      <p class="hint">Add a line about this business first: identical messages get reported as spam.</p>
+      {% if r.wa_number %}
+      <div class="wa-actions">
+        <button type="button" class="primary wa-open">Open in WhatsApp</button>
+        <span class="hint">Opens a chat with +{{ r.wa_number }} with this text typed in. You press Send there.{% if r.status == 'new' %} The lead is marked contacted.{% endif %}</span>
+      </div>
+      {% elif r.phone %}<p class="hint">WhatsApp: the country of this number is not known. Run the Google search for this area again to fetch it.</p>{% endif %}
+      <div class="mail" id="mail">
+        <label>Email to <input class="mail-to" type="email" maxlength="120" value="{{ r.email or '' }}" placeholder="name@business.com"></label>
+        <label>Email subject <input class="mail-subject" maxlength="150" value="{{ r.subject }}"></label>
+        <div class="wa-actions">
+          <button type="button" class="primary mail-send" {{ 'disabled' if not mail.on or mail.left == 0 }}>Send email</button>
+          <span class="hint">
+            {% if not mail.on %}Email sending is not set up yet{{ ': add the Zoho keys to .env.' if me.role == 'admin' else '. Ask an admin.' }}
+            {% elif mail.left == 0 %}Today's email limit is used up. Try again tomorrow.
+            {% else %}Sends this message{% if mail.from %} from {{ mail.from }}{% endif %} straight away<span class="mail-file" hidden>, with the <span class="mail-kind">file</span> attached</span>. A new address is saved on the lead. {{ mail.left }} left for you today.{% endif %}
+          </span>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if ig_view and r.handle %}
+  <section class="panel ig-profile" id="ig" data-src="/leads/{{ r.id }}/instagram">
+    <h2>Instagram</h2>
+    <p class="dim">Loading @{{ r.handle }}…</p>
+  </section>
+  {% endif %}
+
+  <section class="panel chat">
+    <h2>Notes</h2>
+    <p class="legend"><span class="dot cust"></span> Customer on the left <span class="dot ours"></span> Our actions on the right</p>
+    <div class="thread" id="thread">
+      {% for t in thread %}
+        {% if t.type == 'event' %}
+          <div class="sys" {% if loop.last %}id="latest"{% endif %}>{{ t.text }} · <time datetime="{{ t.at }}">{{ (t.at or '')[:16] | replace('T', ' ') }}</time></div>
+        {% else %}
+          <div class="msg {{ 'cust' if t.kind == 'customer' else 'ours' }}" {% if loop.last %}id="latest"{% endif %}>
+            <div class="bubble">{{ t.body }}</div>
+            <div class="meta">{{ 'Customer' if t.kind == 'customer' else 'Our action' }} · {{ t.who or 'earlier note' }} · <time datetime="{{ t.at }}">{{ (t.at or '')[:16] | replace('T', ' ') }}</time></div>
+          </div>
+        {% endif %}
+      {% else %}
+        <p class="empty">No notes yet.</p>
+      {% endfor %}
+    </div>
+
+    {% if r.can_edit %}
+    <form method="post" action="/leads/{{ r.id }}/notes" class="composer" id="composer">
+      {% if error %}<p class="error">{{ error }}</p>{% endif %}
+      <div class="seg" role="radiogroup" aria-label="Who is this note about?">
+        <label><input type="radio" name="kind" value="customer" required> <span>Customer said / info</span></label>
+        <label><input type="radio" name="kind" value="action" checked> <span>Our action</span></label>
+      </div>
+      <div class="send">
+        <textarea name="body" rows="2" maxlength="2000" required placeholder="Write a note…" aria-label="Note"></textarea>
+        <button class="primary">Add</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="hint" id="composer">{% if error %}<span class="error">{{ error }}</span> {% endif %}{{ 'Take this lead to add notes.' if r.assigned_to is none else 'Only ' ~ r.owner ~ ' or an admin can add notes to this lead.' }}</p>
+    {% endif %}
+  </section>
+</div>
+<div id="toast" class="toast" hidden></div>
+{% endblock %}
