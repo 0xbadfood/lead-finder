@@ -195,6 +195,34 @@ def fetch_profiles(lead_ids=None):
 
 # ---------- search ----------
 
+def backfill_phones(limit=500):
+    """Google's international number for saved leads that lack it (one Place Details call each, inside the Places cap).
+    Run: .venv/bin/python -c "import jobs; jobs.backfill_phones()" """
+    with db.connect() as c:
+        rows = c.execute("SELECT id, place_id, name FROM leads WHERE coalesce(phone_intl,'')='' AND coalesce(place_id,'')<>'' "
+                         "AND source='places' ORDER BY id LIMIT ?", (limit,)).fetchall()
+    got = none = 0
+    for r in rows:
+        if db.cap_left("places") < 1:
+            log(f"Daily Google Places cap reached; {len(rows) - got - none} leads left for a later run")
+            break
+        db.bump("places")
+        try:
+            national, intl = pipeline.place_phones(r["place_id"])
+        except pipeline.ApiError as e:
+            log(f"{r['name']}: {e}")
+            continue
+        with db.connect() as c:
+            if intl:
+                c.execute("UPDATE leads SET phone_intl=?, phone=CASE WHEN coalesce(phone,'')='' THEN ? ELSE phone END WHERE id=?",
+                          (intl, national, r["id"]))
+                got += 1
+            else:
+                none += 1
+    log(f"International numbers: {got} found, {none} with none on Google, of {len(rows)} leads")
+    return got, none
+
+
 def cached_search(category, city):
     with db.connect() as c:
         return c.execute(

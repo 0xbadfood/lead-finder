@@ -203,6 +203,25 @@ def places_search(query, page_token=None):
     return places, data.get("nextPageToken")
 
 
+def place_phones(place_id):
+    """One Place Details call for a saved lead: (national, international) numbers, "" when Google has none.
+    Leads saved before we asked for internationalPhoneNumber have no phone_intl (2026-12-23: all 127 of them)."""
+    try:
+        r = httpx.get(f"https://places.googleapis.com/v1/places/{place_id}", timeout=20,
+                      headers={"X-Goog-Api-Key": config.GOOGLE_PLACES_API_KEY,
+                               "X-Goog-FieldMask": "nationalPhoneNumber,internationalPhoneNumber"})
+    except httpx.HTTPError as e:
+        raise ApiError(f"Google Places request failed ({type(e).__name__})")
+    if r.status_code != 200:
+        try:
+            message = r.json()["error"]["message"]
+        except Exception:
+            message = f"HTTP {r.status_code}"
+        raise ApiError(f"Google Places: {message}")
+    d = r.json()
+    return d.get("nationalPhoneNumber", ""), d.get("internationalPhoneNumber", "")
+
+
 def whatsapp_number(phone_intl, phone, address="", guess=False):
     """Digits for a WhatsApp link (country code first, no +), or "" when the country is unknown.
 
