@@ -544,3 +544,5 @@ button.link.danger { color: var(--bad, #c0392b); }
 @media (max-width: 900px) { .reels-page { grid-template-columns: 1fr; } }
 .draft-form select { width: 100%; font: inherit; font-size: 14px; }
 .draft-form label[hidden] { display: none; }
+
+.reel-pack img { width:72px; height:72px; object-fit:cover; border-radius:10px; display:block; }

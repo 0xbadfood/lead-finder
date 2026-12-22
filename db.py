@@ -112,6 +112,13 @@ def init():
                 c.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         if "user_id" not in {r["name"] for r in c.execute("PRAGMA table_info(searches)")}:
             c.execute("ALTER TABLE searches ADD COLUMN user_id INTEGER REFERENCES users(id)")
+        if "slug" not in {r["name"] for r in c.execute("PRAGMA table_info(reels)")}:
+            # Reel packs (2026-12-23): our own campaign reels imported with their WhatsApp-size video and poster;
+            # url holds the reel's share page (adtwist.ai/watch/<slug>). Pasted links keep slug NULL.
+            for column in ("slug TEXT", "title TEXT NOT NULL DEFAULT ''", "made_for TEXT NOT NULL DEFAULT ''",
+                           "lang TEXT NOT NULL DEFAULT ''", "video TEXT", "poster TEXT", "seconds REAL"):
+                c.execute(f"ALTER TABLE reels ADD COLUMN {column}")
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS reels_slug ON reels(slug) WHERE slug IS NOT NULL")
 
 
 def user_calls_today(user_id, service="places"):

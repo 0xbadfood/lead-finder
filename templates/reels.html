@@ -25,6 +25,17 @@
     <p class="hint">One advertisement reel serves every business in a category, so reels are saved per category. Pick a category your leads already have, or choose "Add a new category" at the end of the list and type its name. Paste any link that opens the video: Instagram, YouTube, Google Drive. Saved links are shared with the whole team. On a lead, the message box has a "Reel link" row that puts the reel for that lead's category into the WhatsApp or email message, so a long video can be sent as a link instead of a file. Make sure the link opens for someone who is not signed in.</p>
   </section>
 
+  {% if me.role == 'admin' %}
+  <section class="panel">
+    <h2>Reel packs</h2>
+    <form method="post" action="/reels/import" enctype="multipart/form-data" class="draft-form">
+      <label>Reel pack <input type="file" name="pack" accept=".zip,application/zip" required></label>
+      <div class="end"><a class="small" href="/reels/export.zip">Export all imported reels</a><button class="primary">Import</button></div>
+    </form>
+    <p class="hint">A reel pack is a .zip from the campaign tools: each reel's WhatsApp-size video, its poster and its share
+      page on adtwist.ai. Importing a reel that is already here updates it. Export gives the same kind of pack back.</p>
+  </section>
+  {% endif %}
   <section class="reel-list">
     <div class="head">
       <h2>Saved reels <span class="dim">({{ reels | length }})</span></h2>
@@ -32,6 +43,10 @@
     </div>
     {% for x in reels %}
     <article class="panel reel-row" data-find="{{ (x.category ~ ' ' ~ x.note) | lower }}">
+      {% if x.slug %}
+      <a class="reel-pack" href="/media/{{ x.video }}" target="_blank" rel="noopener"><img src="/media/{{ x.poster }}" alt="" loading="lazy" width="72" height="72"></a>
+      <span class="name">{{ x.title }} <span class="dim">· made for {{ x.made_for }}{% if x.seconds %} · {{ x.seconds | round | int }} s{% endif %}{% if x.lang %} · {{ x.lang }}{% endif %}</span></span>
+      {% endif %}
       <span class="name">{{ x.category }} <span class="tag plain">{{ x.site }}</span>
         {% if x.leads %}<a class="small" href="/?category={{ x.category | urlencode }}">{{ x.leads }} lead{{ 's' if x.leads != 1 }}</a>{% endif %}</span>
       {% if x.note %}<span>{{ x.note }}</span>{% endif %}

@@ -922,6 +922,34 @@ def add_reel(request: Request, category: str = Form(""), category_new: str = For
     return RedirectResponse("/reels?msg=" + quote(f"Saved the reel link for {category}."), status_code=303)
 
 
+@app.post("/reels/import")
+async def import_reels(request: Request, pack: UploadFile = File(None)):
+    """Admins: a reel pack (reelpacks.py) from the campaign tools."""
+    import reelpacks
+    if request.state.user["role"] != "admin":
+        return _reels_page(request, "Only an admin can import a reel pack.", 403)
+    data = await pack.read() if pack is not None else b""
+    if not data:
+        return _reels_page(request, "Choose a reel pack (a .zip) to import.", 400)
+    try:
+        added, updated = reelpacks.import_pack(data, request.state.user["id"])
+    except reelpacks.PackError as e:
+        return _reels_page(request, str(e), 400)
+    return RedirectResponse("/reels?msg=" + quote(f"Imported the pack: {added} new reel{'s' if added != 1 else ''}, "
+                                                 f"{updated} updated."), status_code=303)
+
+
+@app.get("/reels/export.zip")
+def export_reels(request: Request, category: str = ""):
+    """Admins: the imported reels (or one category's) as a reel pack."""
+    import reelpacks
+    if request.state.user["role"] != "admin":
+        return Response(status_code=403)
+    name = "reels-" + (re.sub(r"[^a-z0-9]+", "-", category.lower()).strip("-") + "-" if category else "") + date.today().isoformat()
+    return Response(reelpacks.export_pack(category), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+
 @app.post("/reels/{reel_id}/delete")
 def delete_reel(request: Request, reel_id: int):
     me = request.state.user
@@ -965,7 +993,7 @@ def _draft_input(title, body):
 
 MEDIA_TYPES = {"jpg": ("photo", "image/jpeg"), "png": ("photo", "image/png"), "webp": ("photo", "image/webp"),
                "mp4": ("video", "video/mp4")}
-MEDIA_NAME_RE = re.compile(r"[a-f0-9]{32}\.(jpg|png|webp|mp4)")
+MEDIA_NAME_RE = re.compile(r"(?:[a-f0-9]{32}|reel-[a-z0-9][a-z0-9-]{2,79})\.(jpg|png|webp|mp4)")
 
 
 def _sniff(head):

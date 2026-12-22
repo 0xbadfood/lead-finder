@@ -831,3 +831,59 @@ def test_reel_links():
     assert admin.post(f"/reels/{rows['Yoga studio']['id']}/delete").status_code == 303
     assert admin.post("/reels/999999/delete").status_code == 400
     assert _client().get("/reels").status_code in (303, 401)
+
+
+# ---------- reel packs ----------
+
+def _pack(slug="glowkhana-test", mp4=b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64, jpg=b"\xff\xd8\xff\xe0" + b"\x00" * 32, **extra):
+    import io, json, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("manifest.json", json.dumps({"version": 1, "reels": [{
+            "slug": slug, "category": "candle business", "title": "Naak Tak Pahunchi?", "made_for": "Glowkhana",
+            "lang": "hinglish", "share_url": "https://adtwist.ai/watch/" + slug, "seconds": 61.0, **extra}]}))
+        z.writestr(f"{slug}.mp4", mp4)
+        z.writestr(f"{slug}.jpg", jpg)
+    return buf.getvalue()
+
+
+def test_reel_pack_import_update_export(tmp_path, monkeypatch):
+    import reelpacks, zipfile, io, json
+    monkeypatch.setattr(reelpacks.config, "MEDIA_DIR", tmp_path / "media")
+    with webapp.db.connect() as c:
+        c.execute("INSERT INTO leads(place_id, name, category) VALUES('p-candle', 'A candle shop', 'Candle business')")
+    assert reelpacks.import_pack(_pack(), None) == (1, 0)
+    assert reelpacks.import_pack(_pack(title="New title"), None) == (0, 1)        # same slug: updated, not doubled
+    with webapp.db.connect() as c:
+        r = c.execute("SELECT * FROM reels WHERE slug='glowkhana-test'").fetchone()
+    assert r["category"] == "Candle business"                                     # the leads' spelling kept
+    assert r["url"] == "https://adtwist.ai/watch/glowkhana-test" and r["title"] == "New title"
+    assert (tmp_path / "media" / "reel-glowkhana-test.mp4").is_file()
+    z = zipfile.ZipFile(io.BytesIO(reelpacks.export_pack()))
+    assert set(z.namelist()) == {"manifest.json", "glowkhana-test.mp4", "glowkhana-test.jpg"}
+    assert json.loads(z.read("manifest.json"))["reels"][0]["made_for"] == "Glowkhana"
+
+
+def test_reel_pack_refuses_bad_packs():
+    import reelpacks
+    for bad, why in ((b"not a zip", "not a reel pack"), (_pack(slug="Bad Slug!"), "bad name"),
+                     (_pack(mp4=b"<html>nope</html>" + b"\x00" * 16), "not a real MP4"),
+                     (_pack(share_url="http://evil.example/x"), "https link")):
+        try:
+            reelpacks.read(bad)
+        except reelpacks.PackError as e:
+            assert why in str(e)
+        else:
+            raise AssertionError(why)
+
+
+def test_reel_pack_pages(tmp_path, monkeypatch):
+    import reelpacks
+    monkeypatch.setattr(reelpacks.config, "MEDIA_DIR", tmp_path / "media")
+    admin = _admin()
+    r = admin.post("/reels/import", files={"pack": ("p.zip", _pack(slug="page-test"), "application/zip")}, follow_redirects=False)
+    assert r.status_code == 303
+    page = admin.get("/reels").text
+    assert "Reel packs" in page and "/media/reel-page-test.jpg" in page and "made for Glowkhana" in page
+    assert admin.get("/media/reel-page-test.mp4").status_code == 200
+    assert admin.get("/reels/export.zip").headers["content-type"] == "application/zip"
