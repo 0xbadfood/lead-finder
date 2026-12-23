@@ -1,3 +1,22 @@
+// Where WhatsApp chats open (user, 2026-12-23): WhatsApp Web's own security header (Cross-Origin-Opener-Policy) stops any
+// other site from reusing its tab, so each link there opens a new tab. The desktop app (whatsapp://) opens every chat in its
+// one window. The choice is kept per browser; phones always use wa.me (the app).
+window.waTarget = () => localStorage.getItem("wa-target") || "app";
+window.waUrl = (number, text) => {
+  if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return "https://wa.me/" + number + "?text=" + encodeURIComponent(text);
+  return waTarget() === "app" ? "whatsapp://send?phone=" + number + "&text=" + encodeURIComponent(text)
+                              : "https://web.whatsapp.com/send?phone=" + number + "&text=" + encodeURIComponent(text);
+};
+window.waGo = (url) => {                       // the app: no new tab; the web: a tab (WhatsApp Web won't let us reuse one)
+  if (url.startsWith("whatsapp://")) { location.href = url; return true; }
+  return !!window.open(url, "_blank");
+};
+document.querySelectorAll(".wa-where").forEach((sel) => {
+  sel.value = waTarget();
+  sel.addEventListener("change", () => { localStorage.setItem("wa-target", sel.value);
+    document.querySelectorAll(".wa-where").forEach((o) => { o.value = sel.value; }); });
+});
+
 (function () {
   const toast = document.getElementById('toast');
   let toastTimer;
@@ -186,9 +205,7 @@
       const text = wa.querySelector('.wa-text').value.trim();
       if (!text) { say('Write the message first', true); return; }
       const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-      const url = phone
-        ? 'https://wa.me/' + wa.dataset.number + '?text=' + encodeURIComponent(text)
-        : 'https://web.whatsapp.com/send?phone=' + wa.dataset.number + '&text=' + encodeURIComponent(text);
+      const url = waUrl(wa.dataset.number, text);
       if (waPhoto && !phone) {
         // Copy the photo first, while this page still has focus; in the chat it is then one Ctrl+V away
         try {
@@ -196,7 +213,7 @@
           if (blob) await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         } catch (err) { /* the Copy photo button is still there */ }
       }
-      window.open(url, 'whatsapp');  // one named tab, reused for every lead
+      waGo(url);
       e.target.disabled = true;
       const body = new FormData();
       body.append('body', text);
@@ -470,11 +487,9 @@ document.querySelectorAll(".camp-open").forEach((b) => b.addEventListener("click
     if (res.status === 401) { location.href = "/login"; return; }
     const d = await res.json();
     if (!res.ok) { say.textContent = d.error || "Couldn't open it"; say.hidden = false; b.disabled = false; return; }
-    const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-    const url = phone ? "https://wa.me/" + d.number + "?text=" + encodeURIComponent(d.text)
-                      : "https://web.whatsapp.com/send?phone=" + d.number + "&text=" + encodeURIComponent(d.text);
-    if (!window.open(url, "whatsapp")) {               // a blocked pop-up: give a link to click instead
-      say.innerHTML = ""; const a = document.createElement("a"); a.href = url; a.target = "whatsapp";
+    const url = waUrl(d.number, d.text);
+    if (!waGo(url)) {                                  // a blocked pop-up: give a link to click instead
+      say.innerHTML = ""; const a = document.createElement("a"); a.href = url; a.target = "_blank";
       a.textContent = "Click here to open the chat"; say.append("Your browser stopped the pop-up. ", a); say.hidden = false;
     }
     b.textContent = "Opened"; b.classList.remove("primary");

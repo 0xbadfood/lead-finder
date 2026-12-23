@@ -81,6 +81,8 @@
       {% endfor %}
       <p class="hint">Opens WhatsApp with the campaign message, this ad's link and {{ r.name }}'s own {{ camp_percent }}% code.
         You press Send there. <a href="/campaign">Campaign page</a></p>
+      <label class="wa-where-pick small">Open chats in <select class="wa-where" aria-label="Where WhatsApp chats open">
+        <option value="app">WhatsApp app (one window)</option><option value="web">WhatsApp Web (a new tab each time)</option></select></label>
     </div>
     {% endif %}
     <div class="wa" id="wa" data-number="{{ r.wa_number }}">
@@ -120,6 +122,8 @@
       <div class="wa-actions">
         <button type="button" class="primary wa-open">Open in WhatsApp</button>
         <span class="hint">Opens a chat with +{{ r.wa_number }} with this text typed in. You press Send there.{% if r.status == 'new' %} The lead is marked contacted.{% endif %}</span>
+        {% if not camp %}<label class="wa-where-pick small">Open chats in <select class="wa-where" aria-label="Where WhatsApp chats open">
+          <option value="app">WhatsApp app (one window)</option><option value="web">WhatsApp Web (a new tab each time)</option></select></label>{% endif %}
       </div>
       {% elif r.phone %}<p class="hint">WhatsApp: the country of this number is not known. Run the Google search for this area again to fetch it.</p>{% endif %}
       <div class="mail" id="mail">

@@ -9,12 +9,14 @@
 <section class="panel camp-head">
   <div>
     <h2>Ready to send</h2>
-    <p class="hint">The ads adtwist has allowed for the campaign. Keep WhatsApp Web open and signed in on the team's number.
+    <p class="hint">The ads adtwist has allowed for the campaign. Sign in to the WhatsApp app (or WhatsApp Web) on the team's number.
       "Open in WhatsApp" opens the lead's chat with the message typed in, with their own {{ percent }}% coupon (good for
       {{ days }} days); read it, attach the video if you like, and press Send there. An ad adtwist takes back can't be opened,
       even from an old page. You've opened {{ mine_today }} of {{ per_user }} today ({{ today }} of {{ daily }} for the team).</p>
   </div>
   <form method="post" action="/campaign/refresh" class="end">
+    <label class="wa-where-pick small">Open chats in <select class="wa-where" aria-label="Where WhatsApp chats open">
+        <option value="app">WhatsApp app (one window)</option><option value="web">WhatsApp Web (a new tab each time)</option></select></label>
     <span class="hint">List updated {{ fetched or 'never' }}</span>
     <button>Refresh</button>
   </form>
