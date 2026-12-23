@@ -1069,8 +1069,11 @@ def test_templates_rules():
     import msgtemplates
     assert msgtemplates.problem("message", "Hello", "Hi {business}, I'm {me}") is None
     assert "Unknown field" in msgtemplates.problem("message", "Hello", "Hi {business}, use {code}")
-    assert "must include" in msgtemplates.problem("campaign", "Offer", "See {link}")
+    assert "must include" in msgtemplates.problem("campaign", "Offer", "See our reel")
     assert msgtemplates.problem("campaign", "Offer", "See {link}, {percent}% off with {code} till {until}") is None
+    assert msgtemplates.problem("campaign", "Aspire", "A better reel, not a better business: {link}") is None   # no discount
+    assert "both {code} and {percent}" in msgtemplates.problem("campaign", "Half", "See {link}, code {code}")
+    assert msgtemplates.offer("{link} {percent}% {code}") and not msgtemplates.offer("{link} only")
     assert msgtemplates.first("campaign")["title"] == "New Year offer"                 # seeded from the config text
 
 
@@ -1154,3 +1157,25 @@ def test_categories_from_adtwist(monkeypatch):
     admin = _admin()
     page = admin.get("/").text
     assert '<option>Cake &amp; bakery</option>' in page and 'name="words"' in page
+
+
+def test_app_campaign_without_discount(monkeypatch):
+    """An aspirational template (user 2026-12-24) sends the ad with no code: adtwist isn't asked for one, percent 0."""
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch, sends_on=False)
+    admin = _admin()
+    admin.post("/campaign/refresh")
+    assert admin.post("/templates", data={"kind": "campaign", "title": "Aspire",
+                                          "body": "Your competitor doesn't have a better business. Just a better reel. {link}"}).status_code == 303
+    h, uid = _app_client(admin, "aspire-intern")
+    c = _client()
+    with webapp.db.connect() as db_:
+        db_.execute("UPDATE leads SET assigned_to=? WHERE id=?", (uid, ids[9]))
+    asp = next(t for t in c.get("/api/app/templates?kind=campaign", headers=h).json()["templates"] if t["title"] == "Aspire")
+    assert asp["offer"] is False
+    before = len([1 for m, p, b in calls["portal"] if p == "/api/campaign/codes"])
+    d = c.post(f"/api/app/leads/{ids[9]}/campaign", headers=h, json={"template": asp["id"], "video": "glow-debate"}).json()
+    assert d["percent"] == 0 and "better reel" in d["text"] and "ADT-" not in d["text"], d
+    assert len([1 for m, p, b in calls["portal"] if p == "/api/campaign/codes"]) == before    # no code asked for
+    with webapp.db.connect() as db_:
+        lead = db_.execute("SELECT notes FROM leads WHERE id=?", (ids[9],)).fetchone()
+    assert "no discount" in lead["notes"]

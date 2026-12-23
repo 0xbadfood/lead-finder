@@ -258,7 +258,7 @@ def _claim(c, lead_id, slug, user_id):
         return True
     except sqlite3.IntegrityError:
         return c.execute("""UPDATE campaign_sends SET status='sending', user_id=?, at=?, error=NULL
-                            WHERE lead_id=? AND slug=? AND status='failed'""",
+                            WHERE lead_id=? AND slug=? AND (status='failed' OR (status='opened' AND code IS NULL))""",
                          (user_id, db.now(), lead_id, slug)).rowcount == 1
 
 
@@ -393,9 +393,14 @@ def prepare(slug, lead_id, me, percent=None, body=None):
         raise ValueError("The campaign isn't connected to adtwist yet.")
     if not SLUG_RE.match(slug or ""):
         raise ValueError("No such ad.")
-    percent = int(percent or config.CAMPAIGN_PERCENT)
-    if not MIN_PERCENT <= percent <= MAX_PERCENT:
-        raise ValueError(f"The discount is {MIN_PERCENT}% to {MAX_PERCENT}%.")
+    import msgtemplates
+    with_offer = msgtemplates.offer(body if body is not None else default_body())
+    if with_offer:
+        percent = int(percent or config.CAMPAIGN_PERCENT)
+        if not MIN_PERCENT <= percent <= MAX_PERCENT:
+            raise ValueError(f"The discount is {MIN_PERCENT}% to {MAX_PERCENT}%.")
+    else:                                               # a message without a discount: no code, nothing to agree with
+        percent = 0
     lead = lead_for(lead_id, me)
     with db.connect() as c:
         reel = c.execute("SELECT * FROM campaign_reels WHERE slug=?", (slug,)).fetchone()
@@ -410,6 +415,9 @@ def prepare(slug, lead_id, me, percent=None, body=None):
         with db.connect() as c:
             c.execute("DELETE FROM campaign_reels WHERE slug=?", (slug,))
         raise ValueError(check.get("why") or "This ad can't be sent any more.")
+    if old and old["status"] == "opened" and not with_offer:                 # opened before: send it now, still no code
+        return {"number": lead["number"], "text": message(reel, lead, "", me, _until(config.CAMPAIGN_DAYS), 0, body), "code": "",
+                "percent": 0, "video": reel.get("video") or "", "again": True, "lead": lead, "until": ""}
     if old and old["status"] == "opened" and old["code"]:
         pct = old["percent"] or config.CAMPAIGN_PERCENT                    # the code was made at this percent
         until = (datetime.fromisoformat(old["at"]).astimezone(IST).date() + timedelta(days=config.CAMPAIGN_DAYS)).isoformat()
@@ -423,6 +431,12 @@ def prepare(slug, lead_id, me, percent=None, body=None):
         if not _claim(c, lead["id"], slug, me["id"]):
             raise ValueError("Someone is sending this ad to this business right now.")
     until = _until(config.CAMPAIGN_DAYS)
+    if not with_offer:
+        with db.connect() as c:
+            c.execute("UPDATE campaign_sends SET status='opened', code=NULL, percent=0, at=?, error=NULL WHERE lead_id=? AND slug=?",
+                      (db.now(), lead["id"], slug))
+        return {"number": lead["number"], "text": message(reel, lead, "", me, until, 0, body), "code": "",
+                "percent": 0, "video": reel.get("video") or "", "again": False, "lead": lead, "until": ""}
     try:
         got = _portal("POST", "/api/campaign/codes", {"notes": [f"lead {lead['id']}: {lead['name']}"[:120]],
                                                       "percent": percent, "expires": until}).get("codes") or []

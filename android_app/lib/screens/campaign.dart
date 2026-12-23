@@ -1,4 +1,5 @@
-// Send campaign, one page per choice: the message, the video, the discount, then a last look and Send.
+// Send campaign, one page per choice: the message, the video, the discount, then a last look and Send. A message without
+// a discount (user, 2026-12-24: be aspirational, not a discount) skips the discount page and makes no code.
 // Send asks lead.adtwist.ai for this business's own code at that discount (adtwist checks the ad is still allowed),
 // then WhatsApp Business opens on the chat with the video attached and the message as its caption.
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +26,7 @@ class _CampaignScreenState extends State<CampaignScreen> {
   int? percent;
   bool busy = false;
   String error = '', status = '';
+  bool get offer => message?['offer'] != false;          // an older server sends no flag: every message had an offer
 
   @override
   void initState() {
@@ -46,10 +48,10 @@ class _CampaignScreenState extends State<CampaignScreen> {
   }
 
   Future<void> send() async {
-    setState(() { busy = true; error = ''; status = 'Getting the code…'; });
+    setState(() { busy = true; error = ''; status = offer ? 'Getting the code…' : 'Checking the ad…'; });
     try {
       final j = await Api.post('/api/app/leads/${widget.lead.id}/campaign',
-          {'template': message!['id'], 'video': video!['slug'], 'percent': percent});
+          {'template': message!['id'], 'video': video!['slug'], 'percent': offer ? percent : 0});
       if (mounted) setState(() => status = 'Getting the video ready…');
       final how = await WA.video(j['number'] as String, j['text'] as String, j['video'] as String);
       if (!mounted) return;
@@ -109,7 +111,7 @@ class _CampaignScreenState extends State<CampaignScreen> {
             ]),
           ));
         }, 'No campaign ads are allowed right now. Ask an admin.');
-        next = video == null ? null : () => setState(() => step = 2);
+        next = video == null ? null : () => setState(() => step = offer ? 2 : 3);
       case 2:
         body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('The discount on ${widget.lead.name}\'s own code. The message says the same number.', style: ts(15, c: p.muted)),
@@ -138,7 +140,7 @@ class _CampaignScreenState extends State<CampaignScreen> {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.lead.name, style: ts(17, w: FontWeight.w600, c: p.text)),
               const SizedBox(height: 4),
-              Text('${video!['title']}  ·  $percent% off', style: ts(14.5, c: p.muted)),
+              Text('${video!['title']}  ·  ${offer ? '$percent% off' : 'No discount'}', style: ts(14.5, c: p.muted)),
               const SizedBox(height: 4),
               Text(message!['title'] as String, style: ts(14.5, c: p.muted)),
             ])),
@@ -146,18 +148,19 @@ class _CampaignScreenState extends State<CampaignScreen> {
           const SizedBox(height: 18),
           Panel(child: Text(preview(), style: ts(14.5, c: p.text, h: 1.4))),
           const SizedBox(height: 10),
-          Text('The real code is made when you press Send. The video goes with the message as its caption.', style: ts(13.5, c: p.muted)),
+          Text(offer ? 'The real code is made when you press Send. The video goes with the message as its caption.'
+              : 'The video goes with the message as its caption.', style: ts(13.5, c: p.muted)),
         ]);
         next = busy ? null : send;
         nextLabel = busy ? status : 'Send in WhatsApp Business';
     }
     return PopScope(
       canPop: step == 0,
-      onPopInvokedWithResult: (did, _) { if (!did && !busy) setState(() { step -= 1; error = ''; }); },
+      onPopInvokedWithResult: (did, _) { if (!did && !busy) setState(() { step = (step == 3 && !offer) ? 1 : step - 1; error = ''; }); },
       child: Scaffold(
         body: SafeArea(
           child: Column(children: [
-            TopBar('Send campaign · ${step + 1} of 4'),
+            TopBar('Send campaign · ${offer ? step + 1 : (step == 3 ? 3 : step + 1)} of ${offer ? 4 : 3}'),
             Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 20), children: [
               ScriptTitle(lead, word, size: 30),
               const SizedBox(height: 18),

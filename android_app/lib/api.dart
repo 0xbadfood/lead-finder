@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 const base = 'https://lead.adtwist.ai';
-const appBuild = 2;            // matches pubspec's build number; /api/app/version says when a newer one is up
+const appBuild = 3;            // matches pubspec's build number; /api/app/version says when a newer one is up
 
 class ApiError implements Exception {
   final String message;

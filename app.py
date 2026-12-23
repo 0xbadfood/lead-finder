@@ -542,7 +542,7 @@ def lead_page(request: Request, lead_id: int):
     camp = [dict(x, opened=c_lead["opened"]) for x in campaign.reels()
             for c_lead in campaign.candidates(x["slug"], me) if c_lead["id"] == lead_id] if lead["can_edit"] else []
     return templates.TemplateResponse(request, "lead.html", {
-        "camp": camp, "camp_percent": config.CAMPAIGN_PERCENT,
+        "camp": camp, "camp_percent": config.CAMPAIGN_PERCENT, "camp_offer": msgtemplates.offer(campaign.default_body()),
         "r": lead, "thread": thread, "team": team, "me": me, "statuses": config.STATUSES,
         "ig": config.INSTAGRAM_ENABLED, "ig_view": config.INSTAGRAM_VIEW,
         "job": _job(request), "error": request.query_params.get("error"), "msg": request.query_params.get("msg"),
@@ -1399,6 +1399,7 @@ def _campaign_page(request, error=None, results=None, status=200):
         "reels": rows, "sent": sent, "state": campaign.state(), "portal_on": campaign.portal_on(),
         "sending_on": campaign.sending_on(), "max_list": campaign.MAX_LIST, "today": campaign.sent_today(),
         "daily": config.CAMPAIGN_DAILY_SENDS, "percent": config.CAMPAIGN_PERCENT, "days": config.CAMPAIGN_DAYS,
+        "offer": msgtemplates.offer(campaign.default_body()),
         "preview": campaign.preview(first, first["leads"][0], me) if first else "", "per_user": config.CAMPAIGN_DAILY_PER_USER,
         "mine_today": campaign.sent_today(me["id"]),
         "me": me, "error": error, "results": results, "msg": request.query_params.get("msg"), "job": _job(request),
@@ -1554,7 +1555,8 @@ def app_leads(request: Request):
 def app_templates(request: Request, kind: str = "message"):
     if kind not in msgtemplates.KINDS:
         return _app_err("kind: message or campaign")
-    return {"templates": [{"id": t["id"], "title": t["title"], "body": t["body"]} for t in msgtemplates.listing(kind)]}
+    return {"templates": [{"id": t["id"], "title": t["title"], "body": t["body"], "offer": msgtemplates.offer(t["body"])}
+                          for t in msgtemplates.listing(kind)]}
 
 
 @app.get("/api/app/leads/{lead_id}/videos")
@@ -1618,7 +1620,8 @@ async def app_campaign(request: Request, lead_id: int):
         return _app_err(f"Couldn't reach adtwist: {e}", 502)
     if not out["again"]:
         _app_note(out["lead"], me["id"], f"Campaign (app): reel {b.get('video')} at {out['percent']}% with code "
-                                         f"{out['code'][:8]}… (till {out['until']})")
+                                         f"{out['code'][:8]}… (till {out['until']})" if out["code"] else
+                  f"Campaign (app): reel {b.get('video')}, no discount ({t['title']})")
     return {"number": out["number"], "text": out["text"], "video": out["video"], "percent": out["percent"], "again": out["again"]}
 
 

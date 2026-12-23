@@ -17,9 +17,10 @@
       <p class="hint tpl-help" data-kind="message">A <b>message</b> opens an ordinary WhatsApp chat. It can use
         {% for f in fields.message %}<code>{{ '{' ~ f ~ '}' }}</code> {% endfor %}(the business's name, your name, its city).</p>
       <p class="hint tpl-help" data-kind="campaign">A <b>campaign</b> message goes with a campaign video as its caption. It must use
-        <code>{link}</code> (the ad's page), <code>{code}</code> (the business's own coupon) and <code>{percent}</code> (the discount
-        the intern picks, 10–50%), and can use <code>{until}</code> (the code's last day), <code>{business}</code>, <code>{me}</code>,
-        <code>{city}</code>, <code>{title}</code>. Say where the code works: "on adtwist.ai" (the Android app sells through Google Play, which takes no codes).</p>
+        <code>{link}</code> (the ad's page), and can use <code>{business}</code>, <code>{me}</code>, <code>{city}</code>, <code>{title}</code>.
+        <b>Without a discount</b>: leave the code out; the app skips the discount step. <b>With an offer</b>: use both
+        <code>{code}</code> (the business's own coupon) and <code>{percent}</code> (the discount the intern picks, 10–50%), and
+        <code>{until}</code> (the code's last day) if you like. Say where the code works: "on adtwist.ai" (the Android app sells through Google Play, which takes no codes).</p>
       <div class="end">{% if form.id %}<a href="/templates" class="small">Cancel</a>{% endif %}<button class="primary">Save</button></div>
     </form>
   </section>

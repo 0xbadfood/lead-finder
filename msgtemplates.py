@@ -1,9 +1,10 @@
 """Message templates (user, 2026-12-23): written by admins, used by everyone (the website and the interns' app).
 
 - message: an ordinary WhatsApp chat, e.g. a first hello or a follow-up. Fields: {business} {me} {city}.
-- campaign: goes with a campaign ad's video; must carry {link} (the ad's share page), {code} (the business's own coupon)
-  and {percent} (the discount the code was made at, so the message and the checkout always agree). Also {until}
-  (the code's last day), {business}, {me}, {city}, {title}.
+- campaign: goes with a campaign ad's video; must carry {link} (the ad's share page). An OFFER template also carries
+  {code} (the business's own coupon) and {percent} (the discount the code was made at, so the message and the checkout
+  always agree), and may use {until} (the code's last day). A template without them sends no discount (user, 2026-12-24:
+  "offering discounts is not the right method ... be aspirational"): no code is made. Also {business}, {me}, {city}, {title}.
 The first campaign template is seeded from config.CAMPAIGN_MESSAGE (the New Year text).
 """
 import re
@@ -14,7 +15,13 @@ import db
 KINDS = {"message": "Message", "campaign": "Campaign"}
 FIELDS = {"message": ("business", "me", "city"),
           "campaign": ("business", "me", "city", "link", "code", "percent", "until", "title")}
-NEEDS = {"message": (), "campaign": ("link", "code", "percent")}
+NEEDS = {"message": (), "campaign": ("link",)}
+OFFER = ("code", "percent", "until")
+
+
+def offer(body):
+    """Whether a campaign template carries a discount (its own coupon at a percent)."""
+    return any("{" + f + "}" in (body or "") for f in OFFER)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS msg_templates(
@@ -47,8 +54,10 @@ def problem(kind, title, body):
             ". A " + KINDS[kind].lower() + " template can use " + ", ".join("{" + f + "}" for f in FIELDS[kind]) + "."
     missing = [f for f in NEEDS[kind] if f not in used]
     if missing:
-        return "A campaign template must include " + ", ".join("{" + f + "}" for f in missing) + \
-            " (the ad's link, the business's own code and its discount)."
+        return "A campaign template must include {link} (the ad's page)."
+    if kind == "campaign" and used & set(OFFER) and not {"code", "percent"} <= used:
+        return ("An offer needs both {code} and {percent}, so the message and the checkout agree; "
+                "or leave all of {code}, {percent} and {until} out for a message without a discount.")
     return None
 
 

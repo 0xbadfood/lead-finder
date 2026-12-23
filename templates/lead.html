@@ -69,8 +69,8 @@
     {% if r.can_edit %}
     {% if camp %}
     <div class="camp-on-lead">
-      <h2>🎉 Campaign ad <span class="tag">{{ camp_percent }}% OFF</span></h2>
-      <p class="hint" style="margin-top:0">Not a personal message: this sends our campaign ad with this lead's own coupon.</p>
+      <h2>🎉 Campaign ad {% if camp_offer %}<span class="tag">{{ camp_percent }}% OFF</span>{% endif %}</h2>
+      <p class="hint" style="margin-top:0">Not a personal message: this sends our campaign ad{% if camp_offer %} with this lead's own coupon{% endif %}.</p>
       <p class="banner warn camp-say" hidden></p>
       {% for x in camp %}
       <div class="camp-lead" data-slug="{{ x.slug }}" data-lead="{{ r.id }}">
@@ -79,7 +79,7 @@
         <button type="button" class="small {{ '' if x.opened else 'primary' }} camp-open">{{ 'Open again' if x.opened else 'Open in WhatsApp' }}</button>
       </div>
       {% endfor %}
-      <p class="hint">Opens WhatsApp with the campaign message, this ad's link and {{ r.name }}'s own {{ camp_percent }}% code.
+      <p class="hint">Opens WhatsApp with the campaign message and this ad's link{% if camp_offer %}, and {{ r.name }}'s own {{ camp_percent }}% code{% endif %}.
         You press Send there. <a href="/campaign">Campaign page</a></p>
       <label class="wa-where-pick small">Open chats in <select class="wa-where" aria-label="Where WhatsApp chats open">
         <option value="app">WhatsApp app (one window)</option><option value="web">WhatsApp Web (a new tab each time)</option></select></label>
