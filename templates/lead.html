@@ -67,8 +67,23 @@
     </dl>
 
     {% if r.can_edit %}
+    {% if camp %}
+    <div class="camp-on-lead">
+      <h2>Campaign</h2>
+      <p class="banner warn camp-say" hidden></p>
+      {% for x in camp %}
+      <div class="camp-lead" data-slug="{{ x.slug }}" data-lead="{{ r.id }}">
+        <span><a href="{{ x.player or x.watch }}" target="_blank" rel="noopener noreferrer">{{ x.title }}</a>
+          <span class="dim">· {{ x.business }}{% if x.opened %} · opened by {{ x.opened }}{% endif %}</span></span>
+        <button type="button" class="small {{ '' if x.opened else 'primary' }} camp-open">{{ 'Open again' if x.opened else 'Open in WhatsApp' }}</button>
+      </div>
+      {% endfor %}
+      <p class="hint">Opens WhatsApp with the campaign message, this ad's link and {{ r.name }}'s own {{ camp_percent }}% code.
+        You press Send there. <a href="/campaign">Campaign page</a></p>
+    </div>
+    {% endif %}
     <div class="wa" id="wa" data-number="{{ r.wa_number }}">
-      <h2>Message</h2>
+      <h2>{{ 'Your own message' if camp else 'Message' }}</h2>
       {% if drafts %}
       <label class="wa-pick">Draft
         <select class="wa-draft" aria-label="Saved draft">

@@ -534,7 +534,10 @@ def lead_page(request: Request, lead_id: int):
         text = " ".join(x for x in (e["username"] or "Someone", wording.get(e["action"], e["action"]), e["detail"]) if x)
         thread.append({"type": "event", "text": text, "at": e["at"]})
     thread.sort(key=lambda t: t["at"] or "")
+    camp = [dict(x, opened=c_lead["opened"]) for x in campaign.reels()
+            for c_lead in campaign.candidates(x["slug"], me) if c_lead["id"] == lead_id] if lead["can_edit"] else []
     return templates.TemplateResponse(request, "lead.html", {
+        "camp": camp, "camp_percent": config.CAMPAIGN_PERCENT,
         "r": lead, "thread": thread, "team": team, "me": me, "statuses": config.STATUSES,
         "ig": config.INSTAGRAM_ENABLED, "ig_view": config.INSTAGRAM_VIEW,
         "job": _job(request), "error": request.query_params.get("error"), "msg": request.query_params.get("msg"),

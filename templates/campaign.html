@@ -67,27 +67,4 @@
   </table>
 </section>
 {% endif %}
-<script>
-// One lead at a time: get the lead's message (adtwist checks the ad and gives the code), then open the chat in the
-// WhatsApp tab, as the lead page does. The person presses Send in WhatsApp.
-document.querySelectorAll(".camp-open").forEach((b) => b.addEventListener("click", async () => {
-  const row = b.closest(".camp-lead"), say = document.querySelector(".camp-say");
-  b.disabled = true; say.hidden = true;
-  const body = new FormData(); body.append("slug", row.dataset.slug); body.append("lead", row.dataset.lead);
-  try {
-    const res = await fetch("/campaign/open", { method: "POST", body });
-    if (res.status === 401) { location.href = "/login"; return; }
-    const d = await res.json();
-    if (!res.ok) { say.textContent = d.error || "Couldn't open it"; say.hidden = false; b.disabled = false; return; }
-    const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-    const url = phone ? "https://wa.me/" + d.number + "?text=" + encodeURIComponent(d.text)
-                      : "https://web.whatsapp.com/send?phone=" + d.number + "&text=" + encodeURIComponent(d.text);
-    if (!window.open(url, "whatsapp")) {               // a blocked pop-up: give a link to click instead
-      say.innerHTML = ""; const a = document.createElement("a"); a.href = url; a.target = "whatsapp";
-      a.textContent = "Click here to open the chat"; say.append("Your browser stopped the pop-up. ", a); say.hidden = false;
-    }
-    b.textContent = "Opened"; b.classList.remove("primary");
-  } catch (e) { say.textContent = "Couldn't reach Lead Finder"; say.hidden = false; b.disabled = false; }
-}));
-</script>
 {% endblock %}

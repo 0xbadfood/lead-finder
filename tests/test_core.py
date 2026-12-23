@@ -1033,3 +1033,14 @@ def test_campaign_page(monkeypatch):
     member = _member(admin, "camp-intern")
     assert "Candle shop 3" not in member.get("/campaign").text                 # members see only their own leads
     assert member.post("/campaign/open", data={"slug": "glow-debate", "lead": str(ids[3])}).status_code == 400
+
+
+def test_campaign_on_lead_page(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch, sends_on=False)
+    admin = _admin()
+    admin.post("/campaign/refresh")
+    page = admin.get(f"/leads/{ids[7]}").text
+    assert 'class="camp-on-lead"' in page and 'data-slug="glow-debate"' in page and "Your own message" in page
+    with webapp.db.connect() as c:
+        other = c.execute("INSERT INTO leads(place_id, name, category, phone_intl) VALUES('camp-cafe', 'A cafe', 'Cafe', '+91 98450 99999')").lastrowid
+    assert 'class="camp-on-lead"' not in admin.get(f"/leads/{other}").text           # no ad for its category
