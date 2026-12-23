@@ -99,6 +99,13 @@ def test_score_without_profile():
     assert pipeline.score_lead({"error": "not a business account or not found"}, "1", "h")[0] == 10
 
 
+def _trades(*names):
+    """The lead categories adtwist defines (normally fetched with the campaign reels)."""
+    import json, campaign
+    with webapp.db.connect() as c:
+        campaign._state(c, "categories", json.dumps(list(names)))
+
+
 def _client():
     return TestClient(webapp.app, follow_redirects=False)
 
@@ -244,6 +251,7 @@ def test_search_access_and_daily_limit(monkeypatch):
     meena = _member(admin, "meena")
     uid = webapp.auth.authenticate("meena", "meena-pass-1")["id"]
 
+    _trades("Tiffin service", "Candle business")
     # no access by default
     assert "do not have search access" in meena.get("/").text
     meena.post("/search", data={"category": "tiffin", "city": "Indore"})
@@ -254,8 +262,14 @@ def test_search_access_and_daily_limit(monkeypatch):
     assert admin.post(f"/users/{uid}/search", data={"can_search": "1", "google_limit": "0"}).status_code == 400
     assert admin.post(f"/users/{uid}/search", data={"can_search": "1", "google_limit": "4"}).status_code == 303
     assert "4 of your 4 Google calls left today" in meena.get("/").text
-    meena.post("/search", data={"category": "tiffin", "city": "Indore"})
-    assert queued == [("tiffin", "Indore", uid, 4)]
+    assert "not on the list" not in meena.post("/search", data={"category": "Tiffin", "city": "Indore"}).headers["location"]
+    assert queued == []                                                       # not one of adtwist's categories
+    meena.post("/search", data={"category": "tiffin service", "city": "Indore", "words": "tiffin centre"})
+    assert queued == [("Tiffin service", "Indore", uid, 4, "tiffin centre")]   # the defined name; Google gets the words
+    queued.clear()
+    meena.post("/search", data={"category": "Tiffin service", "city": "Indore"})
+    assert queued == [("Tiffin service", "Indore", uid, 4, "Tiffin service")]
+    queued.clear()
 
     # the job stops paging at the user's limit: 3 calls already used, so only 1 more
     webapp.db.bump("places", 3, user_id=uid)
@@ -272,7 +286,7 @@ def test_search_access_and_daily_limit(monkeypatch):
     assert queued == []
 
     # admin has no personal limit; turning access off blocks the member again
-    admin.post("/search", data={"category": "bakery", "city": "Pune"})
+    admin.post("/search", data={"category": "Candle business", "words": "bakery", "city": "Pune"})
     assert queued and queued[0][3] is None
     admin.post(f"/users/{uid}/search", data={"google_limit": "4"})
     assert "do not have search access" in meena.get("/").text
@@ -795,6 +809,7 @@ def test_email_found_in_instagram_bio(monkeypatch):
 def test_reel_links():
     admin = _admin()
     priya, rohan = _member(admin, "priyar"), _member(admin, "rohanr")
+    _trades("Candle shop")
     admin.post("/handles", data={"text": "reel_shop, Reel Shop, 98765 22222", "category": "Candle shop"})
     with webapp.db.connect() as c:
         lead = c.execute("SELECT id FROM leads WHERE handle='reel_shop'").fetchone()[0]
@@ -910,6 +925,8 @@ def _campaign_setup(monkeypatch, sends_on=True):
                 {"slug": "Bad Slug", "media_id": "M2"}, {"slug": "no-media-yet"}]}
         if path.endswith("/check"):
             return {"ok": True, "media_id": "M1-fresh"} if allowed["glow-debate"] else {"ok": False, "why": "This ad was withdrawn from the campaign."}
+        if path == "/api/campaign/categories":
+            return {"categories": ["Candle business", "Cake & bakery", "Travel"]}
         if path == "/api/campaign/codes":
             return {"codes": [{"code": f"ADT-TEST-{i:04d}", "note": n} for i, n in enumerate(body["notes"])]}
         if path == "/api/campaign/codes/status":
@@ -1103,6 +1120,9 @@ def test_app_flow(monkeypatch):
     assert c.post(f"/api/app/leads/{ids[0]}/message", headers=h, json={"template": hello["id"]}).status_code == 400   # not theirs
     vids = c.get(f"/api/app/leads/{ids[9]}/videos", headers=h).json()["videos"]
     assert vids[0]["slug"] == "glow-debate" and vids[0]["own"] and not vids[0]["had"]
+    with webapp.db.connect() as db_:                                                  # another trade sees none of these
+        db_.execute("UPDATE leads SET category='Cake & bakery' WHERE id=?", (ids[8],))
+    assert c.get(f"/api/app/leads/{ids[8]}/videos", headers=h).json()["videos"] == []
     camp = c.get("/api/app/templates?kind=campaign", headers=h).json()["templates"][0]
     for bad in (5, 60):
         assert "10% to 50%" in c.post(f"/api/app/leads/{ids[9]}/campaign", headers=h,
@@ -1121,3 +1141,16 @@ def test_app_flow(monkeypatch):
     assert lead["status"] == "contacted" and lead["notes"].startswith("Campaign (app): reel glow-debate at 30%")
     assert c.get(f"/api/app/leads/{ids[9]}/instagram", headers=h).status_code == 404  # no handle
     assert c.get("/api/app/me", headers=h).json()["campaigns_today"] == 1
+
+
+def test_categories_from_adtwist(monkeypatch):
+    """The lead categories are adtwist's (user 2026-12-23): fetched with the reels; spellings of the same trade match."""
+    import campaign
+    _campaign_setup(monkeypatch, sends_on=False)
+    assert campaign.sync() == ""
+    assert campaign.categories() == ["Candle business", "Cake & bakery", "Travel"]
+    assert campaign.canon("cake and Bakery") == "Cake & bakery" and campaign.canon("TRAVEL") == "Travel"
+    assert campaign.canon("tour and travels") == ""
+    admin = _admin()
+    page = admin.get("/").text
+    assert '<option>Cake &amp; bakery</option>' in page and 'name="words"' in page

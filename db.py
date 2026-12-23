@@ -98,6 +98,9 @@ def init():
         if "email" not in columns:
             c.execute("ALTER TABLE leads ADD COLUMN email TEXT DEFAULT ''")
             c.execute("ALTER TABLE leads ADD COLUMN email_checked INTEGER DEFAULT 0")
+        if "words" not in {r["name"] for r in c.execute("PRAGMA table_info(searches)")}:
+            # what Google was asked, apart from the lead category (user 2026-12-23: categories come from adtwist)
+            c.execute("ALTER TABLE searches ADD COLUMN words TEXT DEFAULT ''")
         if "subject" not in {r["name"] for r in c.execute("PRAGMA table_info(drafts)")}:
             c.execute("ALTER TABLE drafts ADD COLUMN subject TEXT NOT NULL DEFAULT ''")
         if "can_search" not in {r["name"] for r in c.execute("PRAGMA table_info(users)")}:

@@ -223,19 +223,23 @@ def backfill_phones(limit=500):
     return got, none
 
 
-def cached_search(category, city):
+def cached_search(category, city, words=""):
+    """A search with the same words in the same city in the last days (the words are what Google was asked)."""
+    words = words or category
     with db.connect() as c:
         return c.execute(
-            "SELECT * FROM searches WHERE lower(category)=lower(?) AND lower(city)=lower(?) AND ran_at > ? "
-            "ORDER BY ran_at DESC LIMIT 1",
-            (category, city, _cutoff(config.PLACES_CACHE_DAYS)),
+            "SELECT * FROM searches WHERE lower(coalesce(nullif(words, ''), category))=lower(?) AND lower(city)=lower(?) "
+            "AND ran_at > ? AND result_count > 1 ORDER BY ran_at DESC LIMIT 1",
+            (words, city, _cutoff(config.PLACES_CACHE_DAYS)),
         ).fetchone()
 
 
-def run_search(category, city, user_id=None, user_limit=None):
-    """user_limit: the user's Google calls a day, or None for no personal limit."""
-    if cached_search(category, city):
-        log(f"'{category} in {city}' already ran in the last {config.PLACES_CACHE_DAYS} days; served from the database")
+def run_search(category, city, user_id=None, user_limit=None, words=""):
+    """category: adtwist's lead category the results go under; words: what Google is asked (default the category).
+    user_limit: the user's Google calls a day, or None for no personal limit."""
+    words = words or category
+    if cached_search(category, city, words):
+        log(f"'{words} in {city}' already ran in the last {config.PLACES_CACHE_DAYS} days; served from the database")
         return
     places, token, calls = [], None, 0
     for page in range(3):
@@ -250,11 +254,13 @@ def run_search(category, city, user_id=None, user_limit=None):
         db.bump("places", user_id=user_id)
         calls += 1
         try:
-            batch, token = pipeline.places_search(f"{category} in {city}", token)
+            batch, token = pipeline.places_search(f"{words} in {city}", token)
         except pipeline.ApiError as e:
             log(str(e))
             break
-        places += batch
+        # Google can read an unusual trade word as the place itself ("Tour and travels in Bengaluru" -> the city
+        # Bengaluru, 2026-12-23): a result named like the city is not a business
+        places += [p for p in batch if (p.get("name") or "").strip().lower() != city.strip().lower()]
         if not token:
             break
     if not calls:
@@ -281,10 +287,13 @@ def run_search(category, city, user_id=None, user_limit=None):
             ids.append(cur.lastrowid)
             new += 1
         c.execute(
-            "INSERT INTO searches(category, city, ran_at, result_count, api_calls, user_id) VALUES(?,?,?,?,?,?)",
-            (category, city, db.now(), len(places), calls, user_id),
+            "INSERT INTO searches(category, city, ran_at, result_count, api_calls, user_id, words) VALUES(?,?,?,?,?,?,?)",
+            (category, city, db.now(), len(places), calls, user_id, words),
         )
     log(f"Places: {len(places)} results, {new} new leads, {calls} API calls")
+    if len(places) <= 1:
+        log(f"Google found almost nothing for '{words} in {city}'. Try other search words: the plain trade word people "
+            f"search for, e.g. 'travel agency' rather than 'tour and travels'.")
     discover_handles(ids)
     discover_emails(ids)
     fetch_profiles(ids)

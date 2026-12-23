@@ -21,12 +21,15 @@
     <p class="hint">You do not have search access. An admin can turn it on for you on the Users page.</p>
     {% else %}
     <form method="post" action="/search" class="row">
-      <label>Category <input name="category" placeholder="candle business" required maxlength="80"></label>
+      <label>Category <select name="category" required><option value="">Pick a category</option>{% for c in trades %}<option>{{ c }}</option>{% endfor %}</select></label>
+      <label>Search words <input name="words" placeholder="optional, e.g. travel agency" maxlength="80"></label>
       <label>City <input name="city" placeholder="Bengaluru" required maxlength="80"></label>
       <button class="primary" {{ 'disabled' if calls_left == 0 or cap_left == 0 }}>Search</button>
     </form>
     <p class="hint">
       {% if calls_left is not none %}<b>{{ calls_left }} of your {{ me.google_limit }} Google calls left today.</b>{% else %}<b>{{ cap_left }} Google calls left today for the whole team.</b>{% endif %}
+      Categories come from adtwist (admin → Campaign → Categories). Search words are what Google is asked: leave them empty to
+      search the category itself, or use the plain trade word people search for ("travel agency" for Travel).
       One city per search (a country gives poor results). Each search uses 1 to 3 calls and is not repeated for 30 days.
     </p>
     {% endif %}
@@ -39,7 +42,7 @@
       <label>Email <input name="email" type="email" maxlength="120" placeholder="hello@example.com"></label>
       <label>Instagram handle <input name="handle" maxlength="120" placeholder="@handle or profile link"></label>
       <label>Website <input name="website" maxlength="300" placeholder="example.com"></label>
-      <label>Category <input name="category" maxlength="80" placeholder="candle business"></label>
+      <label>Category <select name="category"><option value="">No category</option>{% for c in trades %}<option>{{ c }}</option>{% endfor %}</select></label>
       <label>City <input name="city" maxlength="80" placeholder="Bengaluru"></label>
       <label class="wide">Address <input name="address" maxlength="300"></label>
       <label class="wide">First note <textarea name="note" rows="2" maxlength="2000" placeholder="Where you found them, why they are a good fit…"></textarea></label>
@@ -55,7 +58,7 @@
     <form method="post" action="/handles">
       <textarea name="text" rows="5" required placeholder="one per line: handle, name, phone&#10;glowwick.candles, Glow Wick, 98765 43210&#10;https://instagram.com/another_shop"></textarea>
       <div class="row">
-        <label>Category <input name="category" maxlength="80"></label>
+        <label>Category <select name="category"><option value="">No category</option>{% for c in trades %}<option>{{ c }}</option>{% endfor %}</select></label>
         <label>City <input name="city" maxlength="80"></label>
         <button class="primary">Add leads</button>
       </div>

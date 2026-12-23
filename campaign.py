@@ -17,6 +17,7 @@ this box only fetches that list (at midnight and on the Refresh button) and send
 - One lead or a list of up to MAX_LIST at a time; never the same reel to the same lead twice; CAMPAIGN_DAILY_SENDS a day.
 - Members send to the leads assigned to them; admins to any lead.
 """
+import json
 import os
 import re
 import sqlite3
@@ -101,6 +102,10 @@ def sync():
         with db.connect() as c:
             _state(c, "fetch_error", f"{db.now()}: {e}"[:300])
         return f"Couldn't fetch the list: {e}"
+    try:                                   # the categories adtwist defines (user 2026-12-23); the lead box only uses them
+        cats = [str(x)[:80] for x in (_portal("GET", "/api/campaign/categories").get("categories") or []) if str(x).strip()]
+    except (httpx.HTTPError, RuntimeError):
+        cats = None                        # keep the last list
     now = db.now()
     with db.connect() as c:
         c.execute("DELETE FROM campaign_reels")
@@ -115,6 +120,8 @@ def sync():
                        _https(r.get("video")), str(r.get("media_id") or "")[:80] or None, now))
         _state(c, "fetched_at", now)
         _state(c, "fetch_error", "")
+        if cats is not None:
+            _state(c, "categories", json.dumps(cats, ensure_ascii=False))
         _state(c, "fetch_day", datetime.now(IST).date().isoformat())
     return ""
 
@@ -363,7 +370,8 @@ def lead_for(lead_id, me):
 
 
 def videos_for(lead_id):
-    """The allowed ads for a lead: its own category first; each says whether this lead already had it."""
+    """The allowed ads for a lead's own category only (user, 2026-12-23: a cake business sees only cake reels); each says
+    whether this lead already had it."""
     with db.connect() as c:
         lead = c.execute("SELECT category FROM leads WHERE id=?", (int(lead_id),)).fetchone()
         had = {r[0]: r[1] for r in c.execute(
@@ -371,8 +379,9 @@ def videos_for(lead_id):
     own = ((lead["category"] if lead else "") or "").strip().lower()
     out = []
     for r in reels():
-        out.append(dict(r, own=r["category"].strip().lower() == own, had=r["slug"] in had))
-    return sorted(out, key=lambda r: (not r["own"], r["had"], r["category"].lower(), r["title"]))
+        if own and r["category"].strip().lower() == own:
+            out.append(dict(r, own=True, had=r["slug"] in had))
+    return sorted(out, key=lambda r: (r["had"], r["title"]))
 
 
 def prepare(slug, lead_id, me, percent=None, body=None):
@@ -433,3 +442,26 @@ def prepare(slug, lead_id, me, percent=None, body=None):
 def open_chat(slug, lead_id, me):
     """The website's Open in WhatsApp: the default campaign template at the default percent."""
     return prepare(slug, lead_id, me)
+
+
+def _key(name):
+    """One trade, two spellings: case, spaces and "&" / "and" don't count (same rule as adtwist's)."""
+    return re.sub(r"[^a-z0-9\u0900-\u097f]+", "", (name or "").lower().replace("&", "and"))
+
+
+def categories():
+    """The lead categories: the list adtwist defines (fetched with the reels); before the first fetch, the ones in use."""
+    with db.connect() as c:
+        raw = _state(c, "categories")
+        if raw:
+            try:
+                return json.loads(raw)
+            except ValueError:
+                pass
+        return [r[0] for r in c.execute("SELECT DISTINCT category FROM leads WHERE category <> '' ORDER BY 1")]
+
+
+def canon(name):
+    """The defined category for a picked or typed one, or "" if it isn't on the list."""
+    k = _key(name)
+    return next((x for x in categories() if _key(x) == k), "") if k else ""

@@ -479,7 +479,7 @@ def leads_page(request: Request):
         "first": (page - 1) * per_page + 1 if total else 0, "cities": cities, "categories": categories,
         "counts": counts, "team": team, "me": me, "calls_left": auth.google_calls_left(me),
         "cap_left": max(0, db.cap_left("places")), "statuses": config.STATUSES, "warnings": _warnings(),
-        "default_country": config.DEFAULT_COUNTRY,
+        "default_country": config.DEFAULT_COUNTRY, "trades": campaign.categories(),
         "msg": params.get("msg"), "ig": config.INSTAGRAM_ENABLED, "export_qs": urlencode({k: v for k, v in params.items() if k not in ("page", "per_page", "msg")}), "job": _job(request),
     })
 
@@ -839,17 +839,22 @@ def assign_lead(request: Request, lead_id: int, to: str = Form("")):
 
 
 @app.post("/search")
-def start_search(request: Request, category: str = Form(""), city: str = Form("")):
+def start_search(request: Request, category: str = Form(""), city: str = Form(""), words: str = Form("")):
+    """category: one of adtwist's categories (user 2026-12-23: "the main portal defines categories, the lead just
+    searches them"); words: what Google is asked, if not the category itself (e.g. "travel agency" for Travel)."""
     me = request.state.user
     left = auth.google_calls_left(me)
     if me["role"] != "admin" and not me["can_search"]:
         return _back("You do not have search access. Ask an admin to turn it on.")
-    category, city = " ".join(category.split())[:80], " ".join(city.split())[:80]
-    if not category or not city:
-        return _back("Enter both a category and a city.")
+    category, city, words = campaign.canon(category), " ".join(city.split())[:80], " ".join(words.split())[:80]
+    if not category:
+        return _back("Pick a category from the list. New ones are added on adtwist (admin → Campaign → Categories).")
+    if not city:
+        return _back("Enter a city.")
+    words = words or category
     if not config.GOOGLE_PLACES_API_KEY:
         return _back("GOOGLE_PLACES_API_KEY is not set. Add it to .env and restart.")
-    cached = jobs.cached_search(category, city)
+    cached = jobs.cached_search(category, city, words)
     if cached:
         return RedirectResponse(
             f"/?city={quote(cached['city'])}&category={quote(cached['category'])}"
@@ -860,9 +865,9 @@ def start_search(request: Request, category: str = Form(""), city: str = Form(""
         return _back("Today's Google Places cap is used up. Try again tomorrow.")
     if left == 0:
         return _back(f"You have used your {me['google_limit']} Google calls for today. Try again tomorrow or ask an admin for more.")
-    jobs.enqueue(f"Search: {category} in {city}", jobs.run_search, category, city, me["id"],
-                 None if me["role"] == "admin" else me["google_limit"])
-    return _back(f"Search started: {category} in {city}. Results appear when it finishes.")
+    jobs.enqueue(f"Search: {words} in {city} ({category})", jobs.run_search, category, city, me["id"],
+                 None if me["role"] == "admin" else me["google_limit"], words)
+    return _back(f"Search started: {words} in {city}, under {category}. Results appear when it finishes.")
 
 
 # ---------- reel links ----------
@@ -1177,7 +1182,7 @@ def create_lead(request: Request, name: str = Form(""), phone: str = Form(""), h
     me = request.state.user
     one_line = lambda v, n: " ".join(v.split())[:n]
     name, phone, website = one_line(name, 200), one_line(phone, 40), website.strip()[:300]
-    category, city, address, note = one_line(category, 80), one_line(city, 80), one_line(address, 300), note.strip()[:2000]
+    category, city, address, note = campaign.canon(category), one_line(city, 80), one_line(address, 300), note.strip()[:2000]
     if not name:
         return _back("Enter the business name.")
     if phone and len(re.sub(r"\D", "", phone)) < 6:
@@ -1239,6 +1244,7 @@ def create_lead(request: Request, name: str = Form(""), phone: str = Form(""), h
 @app.post("/handles")
 def add_handles(text: str = Form(""), category: str = Form(""), city: str = Form("")):
     """One lead per line: handle, optional name, optional phone (comma separated)."""
+    category = campaign.canon(category)
     added, attached, skipped, ids = 0, 0, [], []
     with db.connect() as c:
         for line in text.splitlines()[:500]:
