@@ -10,6 +10,9 @@ os.environ["GOOGLE_PLACES_API_KEY"] = ""
 os.environ["IG_USER_ID"] = ""
 os.environ["IG_ACCESS_TOKEN"] = ""
 os.environ["LEADFINDER_META_JSON"] = ""
+os.environ["LEADFINDER_NO_TIMERS"] = "1"                       # no nightly campaign fetch in tests
+os.environ["PORTAL_CAMPAIGN_KEY"] = ""
+os.environ["WA_TOKEN"] = ""
 for _key in ("ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN"):   # never the real mailbox in tests
     os.environ[_key] = ""
 
@@ -887,3 +890,146 @@ def test_reel_pack_pages(tmp_path, monkeypatch):
     assert "Reel packs" in page and "/media/reel-page-test.jpg" in page and "made for Glowkhana" in page
     assert admin.get("/media/reel-page-test.mp4").status_code == 200
     assert admin.get("/reels/export.zip").headers["content-type"] == "application/zip"
+
+
+# ---------- campaign sends ----------
+
+def _campaign_setup(monkeypatch, sends_on=True):
+    import campaign
+    calls = {"portal": [], "wa": []}
+    allowed = {"glow-debate": True}
+
+    def portal(method, path, body=None):
+        calls["portal"].append((method, path, body))
+        if path == "/api/campaign/reels":
+            return {"reels": [
+                {"slug": "glow-debate", "category": "Candle business", "title": "Naak Tak", "business": "Glowkhana",
+                 "lang": "hi", "seconds": 60.9, "watch": "https://adtwist.ai/watch/glow-debate",
+                 "poster": "https://adtwist.ai/watch/glow-debate/poster.jpg", "player": "https://x.example/p", "media_id": "M1",
+                 "video": "https://x.example/v.mp4"},
+                {"slug": "Bad Slug", "media_id": "M2"}, {"slug": "no-media-yet"}]}
+        if path.endswith("/check"):
+            return {"ok": True, "media_id": "M1-fresh"} if allowed["glow-debate"] else {"ok": False, "why": "This ad was withdrawn from the campaign."}
+        if path == "/api/campaign/codes":
+            return {"codes": [{"code": f"ADT-TEST-{i:04d}", "note": n} for i, n in enumerate(body["notes"])]}
+        if path == "/api/campaign/codes/status":
+            return {"codes": [{"code": k, "status": "new"} for k in body["codes"]]}
+        raise AssertionError(path)
+
+    def wa(number, comps):
+        calls["wa"].append((number, comps))
+        return f"wamid.{len(calls['wa'])}"
+
+    monkeypatch.setattr(campaign, "_portal", portal)
+    monkeypatch.setattr(campaign, "_wa_send", wa)
+    monkeypatch.setattr(campaign.config, "PORTAL_CAMPAIGN_KEY", "k" * 40)
+    for k, v in (("WA_TOKEN", "t" if sends_on else ""), ("WA_PHONE_ID", "1"), ("WA_TEMPLATE", "adtwist_reel")):
+        monkeypatch.setattr(campaign.config, k, v)
+    with webapp.db.connect() as c:
+        c.execute("DELETE FROM campaign_sends")
+        ids = []
+        for i in range(12):
+            ids.append(c.execute("INSERT INTO leads(place_id, name, category, phone_intl, status) VALUES(?,?,?,?, 'new')",
+                                 (f"camp-{i}-{len(calls)}-{id(calls)}", f"Candle shop {i}", "candle business",
+                                  f"+91 98450 {i:05d}")).lastrowid)
+    return campaign, calls, allowed, ids
+
+
+def test_campaign_sync_keeps_only_allowed(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch)
+    assert campaign.sync() == ""
+    assert [r["slug"] for r in campaign.reels()] == ["glow-debate"]          # bad slug and no media id dropped
+    assert campaign.state()["fetch_day"]
+
+
+def test_campaign_send(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch)
+    campaign.sync()
+    admin_me = {"id": 1, "role": "admin", "username": "admin"}
+    noted = []
+    out = campaign.send("glow-debate", ids[:2], admin_me, lambda c, lead, s, code, until: noted.append((lead["id"], code)))
+    assert [r["ok"] for r in out] == [True, True] and len(calls["wa"]) == 2
+    number, comps = calls["wa"][0]
+    assert number == "919845000000"
+    assert comps[0] == {"type": "header", "parameters": [{"type": "video", "video": {"id": "M1-fresh"}}]}   # the id the check gave
+    assert comps[1]["parameters"][0]["text"] == "Candle shop 0" and comps[1]["parameters"][1]["text"] == "ADT-TEST-0000"
+    assert comps[2]["sub_type"] == "copy_code" and comps[2]["parameters"][0]["coupon_code"] == "ADT-TEST-0000"
+    assert comps[3]["sub_type"] == "url" and comps[3]["parameters"][0]["text"] == "glow-debate"
+    codes_call = [b for m, p, b in calls["portal"] if p == "/api/campaign/codes"][0]
+    assert codes_call["notes"][0] == f"lead {ids[0]}: Candle shop 0" and codes_call["percent"] <= 50
+    assert noted == [(ids[0], "ADT-TEST-0000"), (ids[1], "ADT-TEST-0001")]
+    again = campaign.send("glow-debate", ids[:1], admin_me, lambda *a: None)     # never the same reel twice
+    assert not again[0]["ok"] and len(calls["wa"]) == 2
+    try:
+        campaign.send("glow-debate", ids[:11], admin_me, lambda *a: None)
+    except ValueError as e:
+        assert "1 to 10" in str(e)
+    else:
+        raise AssertionError("11 leads went through")
+    allowed["glow-debate"] = False                                            # revoked on the portal
+    try:
+        campaign.send("glow-debate", ids[2:3], admin_me, lambda *a: None)
+    except ValueError as e:
+        assert "withdrawn" in str(e)
+    else:
+        raise AssertionError("a revoked ad was sent")
+    assert campaign.reels() == [] and len(calls["wa"]) == 2
+
+
+def test_campaign_send_off_until_whatsapp_set(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch, sends_on=False)
+    campaign.sync()
+    try:
+        campaign.send("glow-debate", ids[:1], {"id": 1, "role": "admin", "username": "admin"}, lambda *a: None)
+    except ValueError as e:
+        assert "isn't switched on" in str(e)
+    else:
+        raise AssertionError("sent without the campaign number")
+    assert calls["wa"] == []
+
+
+def test_campaign_open_one_by_one(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch, sends_on=False)      # no API number: WhatsApp Web
+    campaign.sync()
+    me = {"id": 1, "role": "admin", "username": "riya", "full_name": "Riya"}
+    a = campaign.open_chat("glow-debate", ids[0], me)
+    assert a["number"] == "919845000000" and a["code"] == "ADT-TEST-0000" and not a["again"]
+    assert "https://adtwist.ai/watch/glow-debate" in a["text"] and "Promo Code: ADT-TEST-0000" in a["text"]
+    assert "*50% OFF* on adtwist.ai" in a["text"]
+    b = campaign.open_chat("glow-debate", ids[0], me)                                   # opened again: same code
+    assert b["again"] and b["code"] == "ADT-TEST-0000"
+    assert len([1 for m, p, x in calls["portal"] if p == "/api/campaign/codes"]) == 1
+    assert campaign.sent_today(1) == 1 and calls["wa"] == []                            # nothing through the API
+    monkeypatch.setattr(campaign.config, "CAMPAIGN_DAILY_PER_USER", 1)
+    try:
+        campaign.open_chat("glow-debate", ids[1], me)
+    except ValueError as e:
+        assert "today" in str(e)
+    else:
+        raise AssertionError("the daily limit let one more through")
+    monkeypatch.setattr(campaign.config, "CAMPAIGN_DAILY_PER_USER", 25)
+    allowed["glow-debate"] = False                                                      # revoked on adtwist
+    try:
+        campaign.open_chat("glow-debate", ids[1], me)
+    except ValueError as e:
+        assert "withdrawn" in str(e)
+    else:
+        raise AssertionError("a revoked ad was opened")
+    assert campaign.reels() == []
+
+
+def test_campaign_page(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch, sends_on=False)
+    admin = _admin()
+    assert admin.post("/campaign/refresh").status_code == 303
+    page = admin.get("/campaign").text
+    assert "Naak Tak" in page and "Candle shop 3" in page and "Open in WhatsApp" in page and "What the lead reads" in page
+    r = admin.post("/campaign/open", data={"slug": "glow-debate", "lead": str(ids[5])})
+    assert r.status_code == 200 and r.json()["number"] == "919845000005" and "Promo Code: ADT-TEST-" in r.json()["text"]
+    with webapp.db.connect() as c:
+        lead = c.execute("SELECT status, notes FROM leads WHERE id=?", (ids[5],)).fetchone()
+    assert lead["status"] == "contacted" and lead["notes"].startswith("Campaign: opened WhatsApp with reel glow-debate")
+    assert "opened by admin" in admin.get("/campaign").text
+    member = _member(admin, "camp-intern")
+    assert "Candle shop 3" not in member.get("/campaign").text                 # members see only their own leads
+    assert member.post("/campaign/open", data={"slug": "glow-debate", "lead": str(ids[3])}).status_code == 400

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import auth
+import campaign
 import config
 import db
 import jobs
@@ -26,8 +27,10 @@ templates = Jinja2Templates(directory=config.BASE / "templates")
 # Changes when a style or script file changes, so browsers never keep showing an old copy.
 templates.env.globals["v"] = int(max(f.stat().st_mtime for f in (config.BASE / "static").iterdir()))
 db.init()
+campaign.init()
 auth.bootstrap()
 jobs.start()
+campaign.start()
 
 COOKIE = "lf_session"
 _fails = {}  # "ip:<addr>" or "user:<name>" -> (failed attempts, time of first one)
@@ -1345,3 +1348,72 @@ def activity(request: Request):
         "ig": config.INSTAGRAM_ENABLED, "g": config.GOOGLE_SCORING,
         "cache": (config.PLACES_CACHE_DAYS, config.PROFILE_CACHE_DAYS),
     })
+
+
+# ---------- campaign sends (campaign.py) ----------
+
+def _campaign_page(request, error=None, results=None, status=200):
+    me = request.state.user
+    rows = campaign.reels()
+    for r in rows:
+        r["leads"] = campaign.candidates(r["slug"], me)
+    sent = campaign.history(me=me)
+    used = campaign.code_status() if sent else {}
+    for x in sent:
+        x["code_status"] = used.get(x["code"] or "", "")
+    first = next((r for r in rows if r["leads"]), None)
+
+    def ist(stamp):
+        try:
+            return datetime.fromisoformat(stamp).astimezone(campaign.IST).strftime("%-d %b, %H:%M")
+        except (TypeError, ValueError):
+            return ""
+    for x in sent:
+        x["when"] = ist(x["at"])
+    return templates.TemplateResponse(request, "campaign.html", {"fetched": ist(campaign.state()["fetched_at"]),
+        "reels": rows, "sent": sent, "state": campaign.state(), "portal_on": campaign.portal_on(),
+        "sending_on": campaign.sending_on(), "max_list": campaign.MAX_LIST, "today": campaign.sent_today(),
+        "daily": config.CAMPAIGN_DAILY_SENDS, "percent": config.CAMPAIGN_PERCENT, "days": config.CAMPAIGN_DAYS,
+        "preview": campaign.preview(first, first["leads"][0], me) if first else "", "per_user": config.CAMPAIGN_DAILY_PER_USER,
+        "mine_today": campaign.sent_today(me["id"]),
+        "me": me, "error": error, "results": results, "msg": request.query_params.get("msg"), "job": _job(request),
+    }, status_code=status)
+
+
+@app.get("/campaign")
+def campaign_page(request: Request):
+    return _campaign_page(request)
+
+
+@app.post("/campaign/refresh")
+def campaign_refresh(request: Request):
+    problem = campaign.sync()
+    return RedirectResponse("/campaign?msg=" + quote(problem or "The list is up to date."), status_code=303)
+
+
+def _campaign_note(c, lead, slug, code, until):
+    me_id = lead.get("_by")
+    note = f"Campaign: opened WhatsApp with reel {slug} and code {code[:8]}… (till {until})"
+    c.execute("INSERT INTO lead_notes(lead_id, user_id, kind, body, at) VALUES(?,?,?,?,?)",
+              (lead["id"], me_id, "action", note, db.now()))
+    c.execute("UPDATE leads SET notes=? WHERE id=?", (note[:1000], lead["id"]))
+    _event(c, lead["id"], me_id, "note", f"(our action) {note}")
+    if lead["status"] == "new":
+        c.execute("UPDATE leads SET status='contacted' WHERE id=?", (lead["id"],))
+        _event(c, lead["id"], me_id, "status", "new → contacted")
+
+
+@app.post("/campaign/open")
+def campaign_open(request: Request, slug: str = Form(""), lead: int = Form(0)):
+    """One lead's message, ready for WhatsApp Web: {"number", "text"}. The page opens the chat; the person presses Send."""
+    me = request.state.user
+    try:
+        out = campaign.open_chat(slug, lead, me)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:  # noqa: BLE001  (adtwist being down: say so)
+        return JSONResponse({"error": f"Couldn't reach adtwist: {e}"}, status_code=502)
+    if not out["again"]:
+        with db.connect() as c:
+            _campaign_note(c, dict(out["lead"], _by=me["id"]), slug, out["code"], out["until"])
+    return {"number": out["number"], "text": out["text"], "again": out["again"]}

@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Campaign · Lead Finder{% endblock %}
+{% block body %}
+{% if msg %}<p class="banner">{{ msg }}</p>{% endif %}
+{% if error %}<p class="banner warn">{{ error }}</p>{% endif %}
+{% if not portal_on %}<p class="banner warn">The campaign isn't connected to adtwist yet (PORTAL_CAMPAIGN_KEY in .env).</p>{% endif %}
+<p class="banner warn camp-say" hidden></p>
+
+<section class="panel camp-head">
+  <div>
+    <h2>Ready to send</h2>
+    <p class="hint">The ads adtwist has allowed for the campaign. Keep WhatsApp Web open and signed in on the team's number.
+      "Open in WhatsApp" opens the lead's chat with the message typed in, with their own {{ percent }}% coupon (good for
+      {{ days }} days); read it, attach the video if you like, and press Send there. An ad adtwist takes back can't be opened,
+      even from an old page. You've opened {{ mine_today }} of {{ per_user }} today ({{ today }} of {{ daily }} for the team).</p>
+  </div>
+  <form method="post" action="/campaign/refresh" class="end">
+    <span class="hint">List updated {{ fetched or 'never' }}</span>
+    <button>Refresh</button>
+  </form>
+</section>
+
+{% if preview %}
+<section class="panel"><h2>What the lead reads</h2>
+  <p class="camp-preview">{{ preview }}</p></section>
+{% endif %}
+
+{% for r in reels %}
+<section class="panel camp-reel">
+  <a class="camp-poster" href="{{ r.player or r.watch }}" target="_blank" rel="noopener noreferrer" title="Play the ad">
+    <img src="{{ r.poster }}" alt="" loading="lazy" width="90" height="160"></a>
+  <div class="camp-body">
+    <h2>{{ r.title }} <span class="dim">· {{ r.business }} · {{ r.seconds | round | int }} s · {{ r.lang }}</span></h2>
+    <p>{{ r.line }}</p>
+    <p class="hint">For <b>{{ r.category }}</b> leads · <a href="{{ r.watch }}" target="_blank" rel="noopener noreferrer">share page</a>
+      {% if r.video %} · <a href="{{ r.video }}" download="{{ r.slug }}.mp4">download the video</a> (to attach in the chat){% endif %}</p>
+    {% if r.leads %}
+    <div class="camp-leads">
+      {% for l in r.leads %}
+      <div class="camp-lead" data-slug="{{ r.slug }}" data-lead="{{ l.id }}">
+        <span><a href="/leads/{{ l.id }}">{{ l.name }}</a>
+          <span class="dim">{{ l.city }}{% if me.role == 'admin' %} · {{ l.owner or 'unassigned' }}{% endif %}{% if l.got_any %} · had another ad{% endif %}{% if l.opened %} · opened by {{ l.opened }}{% endif %}</span></span>
+        <button type="button" class="small {{ '' if l.opened else 'primary' }} camp-open" {{ 'disabled' if not portal_on }}>{{ 'Open again' if l.opened else 'Open in WhatsApp' }}</button>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="hint">No leads to send this to: every {{ r.category }} lead {{ 'assigned to you ' if me.role != 'admin' }}with a WhatsApp number has had it, or there are none yet.</p>
+    {% endif %}
+  </div>
+</section>
+{% else %}
+<section class="panel"><p class="dim">No ads are allowed for the campaign yet. Press Refresh after adtwist allows one.</p></section>
+{% endfor %}
+
+{% if sent %}
+<section class="panel">
+  <h2>Sent <span class="dim">({{ sent | length }})</span></h2>
+  <table>
+    <tr><th>When</th><th>Lead</th><th>Ad</th><th>By</th><th>Status</th><th>Coupon</th></tr>
+    {% for s in sent %}
+    <tr><td class="dim">{{ s.when }}</td><td><a href="/leads/{{ s.lead_id }}">{{ s.lead }}</a></td>
+      <td>{{ s.title or s.slug }}</td><td>{{ s.who or '' }}</td>
+      <td>{{ s.status }}{% if s.error %} <span class="dim">· {{ s.error }}</span>{% endif %}</td>
+      <td>{% if s.code %}{{ s.code[:8] }}… {% if s.code_status == 'used' %}<b>used</b>{% elif s.code_status %}<span class="dim">{{ s.code_status }}</span>{% endif %}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+<script>
+// One lead at a time: get the lead's message (adtwist checks the ad and gives the code), then open the chat in the
+// WhatsApp tab, as the lead page does. The person presses Send in WhatsApp.
+document.querySelectorAll(".camp-open").forEach((b) => b.addEventListener("click", async () => {
+  const row = b.closest(".camp-lead"), say = document.querySelector(".camp-say");
+  b.disabled = true; say.hidden = true;
+  const body = new FormData(); body.append("slug", row.dataset.slug); body.append("lead", row.dataset.lead);
+  try {
+    const res = await fetch("/campaign/open", { method: "POST", body });
+    if (res.status === 401) { location.href = "/login"; return; }
+    const d = await res.json();
+    if (!res.ok) { say.textContent = d.error || "Couldn't open it"; say.hidden = false; b.disabled = false; return; }
+    const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+    const url = phone ? "https://wa.me/" + d.number + "?text=" + encodeURIComponent(d.text)
+                      : "https://web.whatsapp.com/send?phone=" + d.number + "&text=" + encodeURIComponent(d.text);
+    if (!window.open(url, "whatsapp")) {               // a blocked pop-up: give a link to click instead
+      say.innerHTML = ""; const a = document.createElement("a"); a.href = url; a.target = "whatsapp";
+      a.textContent = "Click here to open the chat"; say.append("Your browser stopped the pop-up. ", a); say.hidden = false;
+    }
+    b.textContent = "Opened"; b.classList.remove("primary");
+  } catch (e) { say.textContent = "Couldn't reach Lead Finder"; say.hidden = false; b.disabled = false; }
+}));
+</script>
+{% endblock %}

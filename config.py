@@ -162,3 +162,32 @@ NON_PROFILE_PATHS = {
     "direct", "about", "developer", "legal", "whatsapp", "instagram", "facebook", "meta", "invites",
 }
 LINK_PAGE_HOSTS = ("linktr.ee", "beacons.ai", "bio.link", "linkin.bio", "taplink.cc", "lnk.bio", "bio.site")
+
+# Campaign sends (campaign.py, 2026-12-23): the portal decides which reels may go out and gives each lead its code;
+# this box sends them from the campaign WhatsApp number with the approved marketing template.
+PORTAL_URL = os.environ.get("PORTAL_URL", "https://adtwist.ai").strip()
+PORTAL_CAMPAIGN_KEY = os.environ.get("PORTAL_CAMPAIGN_KEY", "").strip()
+CAMPAIGN_PERCENT = int(os.environ.get("CAMPAIGN_PERCENT", 50))        # the New Year offer; the portal allows 50 at most
+CAMPAIGN_DAYS = int(os.environ.get("CAMPAIGN_DAYS", 14))              # the code's last day; the portal allows 30 at most
+CAMPAIGN_DAILY_SENDS = int(os.environ.get("CAMPAIGN_DAILY_SENDS", 50))
+WA_TOKEN = os.environ.get("WA_TOKEN", "").strip()                    # the campaign number's access token (never the login number)
+WA_PHONE_ID = os.environ.get("WA_PHONE_ID", "").strip()
+WA_TEMPLATE = os.environ.get("WA_TEMPLATE", "").strip()              # the approved template's name
+WA_TEMPLATE_LANG = os.environ.get("WA_TEMPLATE_LANG", "en").strip()
+# The template's body values in order ({{1}}, {{2}} ...): business, code, percent, until, me
+WA_BODY_PARAMS = [p.strip() for p in os.environ.get("WA_BODY_PARAMS", "business,code,percent,until").split(",") if p.strip()]
+# Its buttons in order: copy_code (the lead's code), url (the link ends in the reel's slug: https://adtwist.ai/watch/{{1}})
+WA_BUTTONS = [p.strip() for p in os.environ.get("WA_BUTTONS", "copy_code,url").split(",") if p.strip()]
+CAMPAIGN_DAILY_PER_USER = int(os.environ.get("CAMPAIGN_DAILY_PER_USER", 25))   # new chats a person opens a day
+# The campaign message (user, 2026-12-23): fixed text, only the reel's link and the lead's own code change. The percent
+# is the same setting the code is made with, so the message and the checkout always agree. Values: {link} {code}
+# {percent} {until} {business} {me} {title}
+CAMPAIGN_MESSAGE = os.environ.get("CAMPAIGN_MESSAGE", (
+    "🚀 What if your next scroll-stopping video ad could be made using just your website?\n\n"
+    "No shoots. No actors. No editors.\n\n"
+    "🎬 See what Adtwist AI can create:\n{link}\n\n"
+    "🎉 New Year Offer: *{percent}% OFF* on adtwist.ai\n"
+    "Promo Code: {code}\n\n"
+    "📲 Download our Android app:\nhttps://play.google.com/store/apps/details?id=com.toystech.adtwist\n\n"
+    "🌐 https://adtwist.ai"
+)).replace("\\n", "\n")

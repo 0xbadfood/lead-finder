@@ -546,3 +546,14 @@ button.link.danger { color: var(--bad, #c0392b); }
 .draft-form label[hidden] { display: none; }
 
 .reel-pack img { width:72px; height:72px; object-fit:cover; border-radius:10px; display:block; }
+
+/* Campaign page (campaign.html) */
+.camp-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
+.camp-head .end { display: flex; gap: 10px; align-items: center; }
+.camp-reel { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 14px; }
+.camp-poster img { width: 90px; height: 160px; object-fit: cover; border-radius: 10px; display: block; }
+.camp-body { flex: 1; min-width: 0; }
+.camp-leads { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 6px 18px; margin: 10px 0; }
+.camp-lead { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.camp-lead button { flex: none; }
+.camp-preview { white-space: pre-wrap; background: var(--raised); border-radius: 10px; padding: 12px 14px; }
