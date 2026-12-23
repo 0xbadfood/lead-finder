@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Templates · Lead Finder{% endblock %}
+{% block body %}
+{% if msg %}<p class="banner">{{ msg }}</p>{% endif %}
+{% if error %}<p class="banner warn">{{ error }}</p>{% endif %}
+<div class="reels-page">
+  <section class="panel">
+    <h2>{{ 'Edit template' if form.id else 'New template' }}</h2>
+    <form method="post" action="/templates" class="draft-form">
+      <input type="hidden" name="tid" value="{{ form.id or '' }}">
+      <label>Kind
+        <select name="kind" class="tpl-kind">
+          {% for k, name in kinds.items() %}<option value="{{ k }}" {{ 'selected' if (form.kind or 'message') == k }}>{{ name }}</option>{% endfor %}
+        </select></label>
+      <label>Name <input name="title" maxlength="80" required value="{{ form.title or '' }}" placeholder="First hello"></label>
+      <label>Message <textarea name="body" rows="12" maxlength="1500" required>{{ form.body or '' }}</textarea></label>
+      <p class="hint tpl-help" data-kind="message">A <b>message</b> opens an ordinary WhatsApp chat. It can use
+        {% for f in fields.message %}<code>{{ '{' ~ f ~ '}' }}</code> {% endfor %}(the business's name, your name, its city).</p>
+      <p class="hint tpl-help" data-kind="campaign">A <b>campaign</b> message goes with a campaign video as its caption. It must use
+        <code>{link}</code> (the ad's page), <code>{code}</code> (the business's own coupon) and <code>{percent}</code> (the discount
+        the intern picks, 10–50%), and can use <code>{until}</code> (the code's last day), <code>{business}</code>, <code>{me}</code>,
+        <code>{city}</code>, <code>{title}</code>. Say where the code works: "on adtwist.ai" (the Android app sells through Google Play, which takes no codes).</p>
+      <div class="end">{% if form.id %}<a href="/templates" class="small">Cancel</a>{% endif %}<button class="primary">Save</button></div>
+    </form>
+  </section>
+  <section class="reel-list">
+    <div class="head"><h2>Templates <span class="dim">({{ rows | length }})</span></h2></div>
+    <p class="hint">Everyone uses these, on the website and in the app; only admins change them.</p>
+    {% for t in rows %}
+    <article class="panel reel-row">
+      <span class="name">{{ t.title }} <span class="tag plain">{{ kinds[t.kind] }}</span></span>
+      <p class="camp-preview">{{ t.body }}</p>
+      <div class="end">
+        <span class="hint">By {{ t.author or 'Lead Finder' }} · {{ (t.updated_at or '')[:10] }}</span>
+        <a class="small" href="/templates?edit={{ t.id }}">Edit</a>
+        <form method="post" action="/templates/{{ t.id }}/delete" onsubmit="return confirm('Remove this template?')"><button class="link small danger">Remove</button></form>
+      </div>
+    </article>
+    {% else %}
+    <article class="panel reel-row"><span class="dim">No templates yet.</span></article>
+    {% endfor %}
+  </section>
+</div>
+<script>
+(() => { const k = document.querySelector(".tpl-kind"); const show = () => document.querySelectorAll(".tpl-help").forEach((h) => { h.hidden = h.dataset.kind !== k.value; });
+  k.addEventListener("change", show); show(); })();
+</script>
+{% endblock %}

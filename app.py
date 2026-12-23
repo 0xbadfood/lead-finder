@@ -19,6 +19,7 @@ import config
 import db
 import jobs
 import mailer
+import msgtemplates
 import pipeline
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -28,6 +29,7 @@ templates = Jinja2Templates(directory=config.BASE / "templates")
 templates.env.globals["v"] = int(max(f.stat().st_mtime for f in (config.BASE / "static").iterdir()))
 db.init()
 campaign.init()
+msgtemplates.init()
 auth.bootstrap()
 jobs.start()
 campaign.start()
@@ -48,7 +50,10 @@ def _deny(request, message, status=403):
 async def require_login(request: Request, call_next):
     path = request.url.path
     public = path == "/login" or path.startswith("/static/")
-    user = None if public else auth.session_user(request.cookies.get(COOKIE))
+    public = public or path in ("/api/app/login", "/api/app/version")
+    bearer = request.headers.get("authorization", "")
+    token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else request.cookies.get(COOKIE)  # the interns' app
+    user = None if public else auth.session_user(token)
     request.state.user = user
     if not public:
         if not user:
@@ -57,7 +62,7 @@ async def require_login(request: Request, call_next):
             if request.method == "GET":
                 return RedirectResponse("/account", status_code=303)
             return JSONResponse({"error": "Choose a new password first"}, status_code=403)
-        if path.startswith("/users") and user["role"] != "admin":
+        if (path.startswith("/users") or path.startswith("/templates")) and user["role"] != "admin":
             return _deny(request, "Admins only")
     response = await call_next(request)
     response.headers["X-Frame-Options"] = "DENY"
@@ -554,11 +559,24 @@ def lead_instagram(request: Request, lead_id: int, refresh: int = 0):
     def show(**ctx):
         return templates.TemplateResponse(request, "_instagram.html", {"lead_id": lead_id, **ctx})
 
+    got = _ig_data(request, lead_id, refresh)
+    if got is None:
+        return Response(status_code=204)
+    handle, profile, unavailable, note, fetched_at, found = got
+    response = show(handle=handle, p=profile, unavailable=unavailable, note=note, fetched_at=fetched_at)
+    if found:
+        response.headers["X-Lead-Email"] = found
+    return response
+
+
+def _ig_data(request, lead_id, refresh=0):
+    """(handle, profile, unavailable, note, fetched_at, found email) for a lead's Instagram; None without a handle.
+    Cached IG_VIEW_CACHE_HOURS; each fresh lookup counts against the daily Instagram cap."""
     with db.connect() as c:
         lead = c.execute("SELECT handle, email FROM leads WHERE id=?", (lead_id,)).fetchone()
         saved = c.execute("SELECT * FROM ig_views WHERE lead_id=?", (lead_id,)).fetchone()
     if not lead or not lead["handle"] or not config.INSTAGRAM_VIEW:
-        return Response(status_code=204)
+        return None
     handle = lead["handle"]
     if saved and saved["handle"] != handle:
         saved = None
@@ -592,16 +610,14 @@ def lead_instagram(request: Request, lead_id: int, refresh: int = 0):
                               (lead_id, handle, db.now(), error, data))
                     saved = c.execute("SELECT * FROM ig_views WHERE lead_id=?", (lead_id,)).fetchone()
     if saved is None:
-        return show(handle=handle, p=None, unavailable=False, note=note, fetched_at=None)
+        return handle, None, False, note, None, None
     profile = pipeline.view_model(json.loads(saved["json"])) if saved["json"] else None
-    response = show(handle=handle, p=profile, unavailable=bool(saved["error"]), note=note, fetched_at=saved["fetched_at"])
     found = pipeline.extract_email(profile["bio"] or "") if profile and not lead["email"] else None
     if found:
         # Many small businesses put their contact address in the Instagram bio: keep it on the lead
         with db.connect() as c:
             c.execute("UPDATE leads SET email=?, email_checked=1 WHERE id=? AND COALESCE(email, '') = ''", (found, lead_id))
-        response.headers["X-Lead-Email"] = found
-    return response
+    return handle, profile, bool(saved["error"]), note, saved["fetched_at"], found
 
 
 @app.get("/leads/{lead_id}/instagram/more")
@@ -1420,3 +1436,208 @@ def campaign_open(request: Request, slug: str = Form(""), lead: int = Form(0)):
         with db.connect() as c:
             _campaign_note(c, dict(out["lead"], _by=me["id"]), slug, out["code"], out["until"])
     return {"number": out["number"], "text": out["text"], "again": out["again"]}
+
+
+# ---------- message templates (admins write, everyone uses; msgtemplates.py) ----------
+
+def _templates_page(request, error=None, form=None, status=200):
+    return templates.TemplateResponse(request, "templates.html", {
+        "rows": msgtemplates.listing(), "kinds": msgtemplates.KINDS, "fields": msgtemplates.FIELDS, "form": form or {},
+        "me": request.state.user, "error": error, "msg": request.query_params.get("msg"), "job": _job(request),
+    }, status_code=status)
+
+
+@app.get("/templates")
+def templates_page(request: Request):
+    edit = request.query_params.get("edit")
+    form = msgtemplates.get(edit) if edit and edit.isdigit() else None
+    return _templates_page(request, form=form)
+
+
+@app.post("/templates")
+def templates_save(request: Request, tid: str = Form(""), kind: str = Form(""), title: str = Form(""), body: str = Form("")):
+    try:
+        msgtemplates.save(int(tid) if tid.isdigit() else None, kind, title, body, request.state.user["id"])
+    except ValueError as e:
+        return _templates_page(request, error=str(e), form={"id": tid, "kind": kind, "title": title, "body": body}, status=400)
+    return RedirectResponse("/templates?msg=" + quote("Saved."), status_code=303)
+
+
+@app.post("/templates/{tid}/delete")
+def templates_delete(request: Request, tid: int):
+    msgtemplates.retire(tid)
+    return RedirectResponse("/templates?msg=" + quote("Removed."), status_code=303)
+
+
+# ---------- the interns' app (Bearer token from /api/app/login) ----------
+
+APP_DIR = config.MEDIA_DIR.parent / "app"
+
+
+def _app_err(message, status=400):
+    return JSONResponse({"error": message}, status_code=status)
+
+
+@app.get("/api/app/version")
+def app_version():
+    """The newest APK's version, so the app can say "an update is ready"."""
+    f = APP_DIR / "version.json"
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {"version": "", "build": 0}
+
+
+@app.post("/api/app/login")
+async def app_login(request: Request):
+    try:
+        b = await request.json()
+    except ValueError:
+        return _app_err("Send username and password.")
+    username = str(b.get("username") or "").strip().lower()[:40]
+    keys = [f"ip:{request.client.host if request.client else '?'}", f"user:{username}"]
+    if any(_locked(k) for k in keys):
+        return _app_err("Too many wrong attempts. Wait five minutes and try again.", 429)
+    user = auth.authenticate(username, str(b.get("password") or ""))
+    if not user:
+        for k in keys:
+            count, first = _fails.get(k, (0, time.time()))
+            _fails[k] = (count + 1, first)
+        return _app_err("Wrong username or password.", 401)
+    for k in keys:
+        _fails.pop(k, None)
+    if user["must_change"]:
+        return _app_err("Choose your own password on lead.adtwist.ai first, then sign in here.", 403)
+    return {"token": auth.new_session(user["id"]), "user": {"username": user["username"], "role": user["role"]}}
+
+
+@app.post("/api/app/logout")
+def app_logout(request: Request):
+    bearer = request.headers.get("authorization", "")
+    auth.end_session(bearer[7:].strip() if bearer.lower().startswith("bearer ") else None)
+    return {"ok": True}
+
+
+@app.get("/api/app/me")
+def app_me(request: Request):
+    me = request.state.user
+    return {"username": me["username"], "name": me.get("full_name") or me["username"], "role": me["role"],
+            "campaigns_today": campaign.sent_today(me["id"]), "campaigns_per_day": config.CAMPAIGN_DAILY_PER_USER}
+
+
+@app.get("/api/app/leads")
+def app_leads(request: Request):
+    """The businesses assigned to this person."""
+    me = request.state.user
+    with db.connect() as c:
+        rows = c.execute(
+            """SELECT l.id, l.name, l.city, l.category, l.status, l.handle, l.phone, l.phone_intl, l.address, l.source,
+                      l.rating, l.reviews, p.followers,
+                      (SELECT COUNT(*) FROM campaign_sends s WHERE s.lead_id = l.id AND s.status IN ('sent', 'opened')) AS campaigns
+               FROM leads l LEFT JOIN profiles p ON p.lead_id = l.id
+               WHERE l.assigned_to = ? AND l.status <> 'skip' ORDER BY l.assigned_at DESC, l.name COLLATE NOCASE""",
+            (me["id"],)).fetchall()
+    return {"leads": [{"id": r["id"], "name": r["name"], "city": r["city"] or "", "category": r["category"] or "",
+                       "status": r["status"], "instagram": bool(r["handle"]) and config.INSTAGRAM_VIEW, "handle": r["handle"] or "",
+                       "rating": r["rating"], "reviews": r["reviews"], "followers": r["followers"], "campaigns": r["campaigns"],
+                       "whatsapp": bool(pipeline.whatsapp_number(r["phone_intl"], r["phone"], r["address"], r["source"] == "manual"))}
+                      for r in rows]}
+
+
+@app.get("/api/app/templates")
+def app_templates(request: Request, kind: str = "message"):
+    if kind not in msgtemplates.KINDS:
+        return _app_err("kind: message or campaign")
+    return {"templates": [{"id": t["id"], "title": t["title"], "body": t["body"]} for t in msgtemplates.listing(kind)]}
+
+
+@app.get("/api/app/leads/{lead_id}/videos")
+def app_videos(request: Request, lead_id: int):
+    try:
+        campaign.lead_for(lead_id, request.state.user)
+    except ValueError as e:
+        return _app_err(str(e), 403)
+    return {"videos": [{"slug": v["slug"], "title": v["title"], "business": v["business"], "category": v["category"],
+                        "lang": v["lang"], "seconds": v["seconds"], "poster": v["poster"], "player": v["player"],
+                        "video": v["video"], "line": v["line"], "own": v["own"], "had": v["had"]}
+                       for v in campaign.videos_for(lead_id)]}
+
+
+def _app_note(lead, me_id, note):
+    with db.connect() as c:
+        c.execute("INSERT INTO lead_notes(lead_id, user_id, kind, body, at) VALUES(?,?,?,?,?)",
+                  (lead["id"], me_id, "action", note, db.now()))
+        c.execute("UPDATE leads SET notes=? WHERE id=?", (note[:1000], lead["id"]))
+        _event(c, lead["id"], me_id, "note", f"(our action) {note}")
+        if lead["status"] == "new":
+            c.execute("UPDATE leads SET status='contacted' WHERE id=?", (lead["id"],))
+            _event(c, lead["id"], me_id, "status", "new → contacted")
+
+
+@app.post("/api/app/leads/{lead_id}/message")
+async def app_message(request: Request, lead_id: int):
+    """{"template"}: the filled message and the number; WhatsApp Business opens on the phone, the person presses Send."""
+    me = request.state.user
+    try:
+        b = await request.json()
+        lead = campaign.lead_for(lead_id, me)
+        t = msgtemplates.get(int(b.get("template") or 0), "message")
+    except ValueError as e:
+        return _app_err(str(e))
+    except (TypeError, AttributeError):
+        return _app_err("Pick a message.")
+    if not t:
+        return _app_err("That message isn't there any more. Pick another.")
+    text = msgtemplates.fill(t["body"], lead, me)
+    _app_note(lead, me["id"], f"WhatsApp (app, {t['title']}): {text}")
+    return {"number": lead["number"], "text": text}
+
+
+@app.post("/api/app/leads/{lead_id}/campaign")
+async def app_campaign(request: Request, lead_id: int):
+    """{"template", "video" (slug), "percent"}: the campaign message with the business's own code, the video's address and
+    the number; the phone attaches the video and the person presses Send in WhatsApp Business."""
+    me = request.state.user
+    try:
+        b = await request.json()
+        t = msgtemplates.get(int(b.get("template") or 0), "campaign")
+        if not t:
+            return _app_err("That campaign message isn't there any more. Pick another.")
+        out = campaign.prepare(str(b.get("video") or ""), lead_id, me, int(b.get("percent") or 0), t["body"])
+    except ValueError as e:
+        return _app_err(str(e))
+    except (TypeError, AttributeError):
+        return _app_err("Pick a message, a video and a discount.")
+    except Exception as e:  # noqa: BLE001  (adtwist being down: say so)
+        return _app_err(f"Couldn't reach adtwist: {e}", 502)
+    if not out["again"]:
+        _app_note(out["lead"], me["id"], f"Campaign (app): reel {b.get('video')} at {out['percent']}% with code "
+                                         f"{out['code'][:8]}… (till {out['until']})")
+    return {"number": out["number"], "text": out["text"], "video": out["video"], "percent": out["percent"], "again": out["again"]}
+
+
+@app.get("/api/app/leads/{lead_id}/instagram")
+def app_instagram(request: Request, lead_id: int, refresh: int = 0):
+    me = request.state.user
+    with db.connect() as c:
+        lead = c.execute("SELECT assigned_to FROM leads WHERE id=?", (lead_id,)).fetchone()
+    if not lead or (me["role"] != "admin" and lead["assigned_to"] != me["id"]):
+        return _app_err("This business isn't assigned to you.", 403)
+    got = _ig_data(request, lead_id, refresh)
+    if got is None:
+        return _app_err("No Instagram account for this business.", 404)
+    handle, p, unavailable, note, fetched_at, _ = got
+    return {"handle": handle, "profile": p, "unavailable": unavailable, "note": note, "fetched_at": fetched_at}
+
+
+@app.get("/app")
+def app_download_page(request: Request):
+    return templates.TemplateResponse(request, "app.html", {"me": request.state.user, "v": app_version(), "job": _job(request)})
+
+
+@app.get("/app/adtwist-leads.apk")
+def app_apk(request: Request):
+    f = APP_DIR / "adtwist-leads.apk"
+    if not f.is_file():
+        return Response("The app isn't uploaded yet.", status_code=404)
+    return FileResponse(f, media_type="application/vnd.android.package-archive", filename="adtwist-leads.apk")

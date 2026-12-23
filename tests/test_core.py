@@ -1044,3 +1044,80 @@ def test_campaign_on_lead_page(monkeypatch):
     with webapp.db.connect() as c:
         other = c.execute("INSERT INTO leads(place_id, name, category, phone_intl) VALUES('camp-cafe', 'A cafe', 'Cafe', '+91 98450 99999')").lastrowid
     assert 'class="camp-on-lead"' not in admin.get(f"/leads/{other}").text           # no ad for its category
+
+
+# ---------- message templates and the interns' app ----------
+
+def test_templates_rules():
+    import msgtemplates
+    assert msgtemplates.problem("message", "Hello", "Hi {business}, I'm {me}") is None
+    assert "Unknown field" in msgtemplates.problem("message", "Hello", "Hi {business}, use {code}")
+    assert "must include" in msgtemplates.problem("campaign", "Offer", "See {link}")
+    assert msgtemplates.problem("campaign", "Offer", "See {link}, {percent}% off with {code} till {until}") is None
+    assert msgtemplates.first("campaign")["title"] == "New Year offer"                 # seeded from the config text
+
+
+def test_templates_admin_only():
+    admin = _admin()
+    r = admin.post("/templates", data={"kind": "message", "title": "First hello", "body": "Namaste {business}! I'm {me} from adtwist.ai."})
+    assert r.status_code == 303
+    assert "First hello" in admin.get("/templates").text
+    assert admin.post("/templates", data={"kind": "campaign", "title": "Bad", "body": "no link"}).status_code == 400
+    member = _member(admin, "tpl-intern")
+    assert member.get("/templates").status_code == 303                               # members go back to the list
+    assert member.post("/templates", data={"kind": "message", "title": "x", "body": "y"}).status_code == 403
+
+
+def _app_client(admin, name):
+    """A member signed in to the app with a Bearer token; returns (client headers, user id)."""
+    password = _temp_password(admin.post("/users/add", data={"username": name, "role": "member"}).text)
+    web = _client()
+    _login(web, name, password)
+    web.post("/account", data={"current": password, "new": name + "-pass-1", "again": name + "-pass-1"})
+    app = _client()
+    assert app.post("/api/app/login", json={"username": name, "password": "wrong"}).status_code == 401
+    r = app.post("/api/app/login", json={"username": name, "password": name + "-pass-1"})
+    assert r.status_code == 200
+    with webapp.db.connect() as c:
+        uid = c.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()["id"]
+    return {"Authorization": "Bearer " + r.json()["token"]}, uid
+
+
+def test_app_flow(monkeypatch):
+    campaign, calls, allowed, ids = _campaign_setup(monkeypatch, sends_on=False)
+    admin = _admin()
+    admin.post("/campaign/refresh")
+    admin.post("/templates", data={"kind": "message", "title": "Hello app", "body": "Namaste {business} from {me}"})
+    h, uid = _app_client(admin, "app-intern")
+    c = _client()
+    assert c.get("/api/app/leads").status_code == 401                                 # no token, no data
+    assert c.post("/api/app/login", json={"username": "app-intern"}).status_code == 401
+    with webapp.db.connect() as db_:
+        db_.execute("UPDATE leads SET assigned_to=? WHERE id IN (?, ?)", (uid, ids[8], ids[9]))
+    leads = c.get("/api/app/leads", headers=h).json()["leads"]
+    assert {x["id"] for x in leads} == {ids[8], ids[9]} and leads[0]["whatsapp"]
+    msgs = c.get("/api/app/templates?kind=message", headers=h).json()["templates"]
+    hello = next(t for t in msgs if t["title"] == "Hello app")
+    r = c.post(f"/api/app/leads/{ids[8]}/message", headers=h, json={"template": hello["id"]})
+    assert r.status_code == 200 and r.json()["text"].startswith("Namaste Candle shop 8 from app-intern")
+    assert c.post(f"/api/app/leads/{ids[0]}/message", headers=h, json={"template": hello["id"]}).status_code == 400   # not theirs
+    vids = c.get(f"/api/app/leads/{ids[9]}/videos", headers=h).json()["videos"]
+    assert vids[0]["slug"] == "glow-debate" and vids[0]["own"] and not vids[0]["had"]
+    camp = c.get("/api/app/templates?kind=campaign", headers=h).json()["templates"][0]
+    for bad in (5, 60):
+        assert "10% to 50%" in c.post(f"/api/app/leads/{ids[9]}/campaign", headers=h,
+                                      json={"template": camp["id"], "video": "glow-debate", "percent": bad}).json()["error"]
+    r = c.post(f"/api/app/leads/{ids[9]}/campaign", headers=h, json={"template": camp["id"], "video": "glow-debate", "percent": 30})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["percent"] == 30 and "*30% OFF*" in d["text"] and "ADT-TEST-" in d["text"] and d["video"] == "https://x.example/v.mp4"
+    codes = [b for m, p, b in calls["portal"] if p == "/api/campaign/codes"]
+    assert codes[-1]["percent"] == 30
+    again = c.post(f"/api/app/leads/{ids[9]}/campaign", headers=h, json={"template": camp["id"], "video": "glow-debate", "percent": 50}).json()
+    assert again["again"] and again["percent"] == 30                                  # the code was made at 30: keep saying 30
+    assert c.get(f"/api/app/leads/{ids[9]}/videos", headers=h).json()["videos"][0]["had"]
+    with webapp.db.connect() as db_:
+        lead = db_.execute("SELECT status, notes FROM leads WHERE id=?", (ids[9],)).fetchone()
+    assert lead["status"] == "contacted" and lead["notes"].startswith("Campaign (app): reel glow-debate at 30%")
+    assert c.get(f"/api/app/leads/{ids[9]}/instagram", headers=h).status_code == 404  # no handle
+    assert c.get("/api/app/me", headers=h).json()["campaigns_today"] == 1

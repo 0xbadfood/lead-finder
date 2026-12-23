@@ -567,3 +567,4 @@ button.link.danger { color: var(--bad, #c0392b); }
 .camp-on-lead .hint { margin-top: 4px; }
 .wa-where-pick { display: inline-flex; gap: 6px; align-items: center; color: var(--dim); margin-top: 6px; }
 .wa-where-pick select { width: auto; padding: 3px 6px; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }

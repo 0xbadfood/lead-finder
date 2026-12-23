@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS campaign_state(key TEXT PRIMARY KEY, value TEXT);
 def init():
     with db.connect() as c:
         c.executescript(SCHEMA)
+        if "percent" not in {r["name"] for r in c.execute("PRAGMA table_info(campaign_sends)")}:
+            c.execute("ALTER TABLE campaign_sends ADD COLUMN percent INTEGER")
 
 
 def portal_on():
@@ -202,9 +204,9 @@ def _say_until(iso):
     return f"{d.day} {d.strftime('%B')}"
 
 
-def values(lead, code, me, until):
-    return {"business": lead["name"] or "there", "code": code, "percent": str(config.CAMPAIGN_PERCENT),
-            "until": _say_until(until), "me": (me.get("full_name") or me["username"])}
+def values(lead, code, me, until, percent=None):
+    return {"business": lead["name"] or "there", "code": code, "percent": str(percent or config.CAMPAIGN_PERCENT),
+            "until": _say_until(until), "me": (me.get("full_name") or me["username"]), "city": lead.get("city") or ""}
 
 
 def components(media_id, slug, vals):
@@ -222,7 +224,7 @@ def components(media_id, slug, vals):
 
 
 def preview(reel, lead, me):
-    """What the lead will read: CAMPAIGN_MESSAGE with this lead's values (a placeholder code)."""
+    """What the lead will read: the default campaign template with this lead's values (a placeholder code)."""
     return message(reel, lead, "ADT-XXXX-XXXX", me, _until(config.CAMPAIGN_DAYS))
 
 
@@ -325,48 +327,96 @@ def code_status():
 
 # ---------- one by one, from WhatsApp Web ----------
 
-def message(reel, lead, code, me, until):
-    vals = values(lead, code, me, until)
-    text = config.CAMPAIGN_MESSAGE
+MIN_PERCENT, MAX_PERCENT = 10, 50
+
+
+def message(reel, lead, code, me, until, percent=None, body=None):
+    """A campaign template (body; else the default campaign template) filled for this lead."""
+    vals = values(lead, code, me, until, percent)
+    text = body if body is not None else default_body()
     for k, v in dict(vals, link=reel["watch"], title=reel["title"]).items():
         text = text.replace("{" + k + "}", v)
     return text
 
 
-def open_chat(slug, lead_id, me):
-    """Ready one lead's message: {"number", "text", "code"}. The chat is opened by the page; the person presses Send.
-    Opening the same lead's chat again gives the same code and counts once. Raises ValueError with what's wrong."""
+def default_body():
+    import msgtemplates
+    t = msgtemplates.first("campaign")
+    return t["body"] if t else config.CAMPAIGN_MESSAGE
+
+
+def lead_for(lead_id, me):
+    """The lead, if this person may contact it on WhatsApp: {...lead, number}; else ValueError."""
+    with db.connect() as c:
+        r = c.execute("SELECT id, name, city, category, phone, phone_intl, address, source, status, assigned_to FROM leads WHERE id=?",
+                      (int(lead_id),)).fetchone()
+    if not r:
+        raise ValueError("That business isn't in Lead Finder.")
+    if me["role"] != "admin" and r["assigned_to"] != me["id"]:
+        raise ValueError("This business isn't assigned to you.")
+    if r["status"] in ("not interested", "skip"):
+        raise ValueError(f"This business is marked {r['status']}.")
+    number = pipeline.whatsapp_number(r["phone_intl"], r["phone"], r["address"], r["source"] == "manual")
+    if not number:
+        raise ValueError("This business has no number that works on WhatsApp.")
+    return dict(r, number=number)
+
+
+def videos_for(lead_id):
+    """The allowed ads for a lead: its own category first; each says whether this lead already had it."""
+    with db.connect() as c:
+        lead = c.execute("SELECT category FROM leads WHERE id=?", (int(lead_id),)).fetchone()
+        had = {r[0]: r[1] for r in c.execute(
+            "SELECT slug, status FROM campaign_sends WHERE lead_id=? AND status IN ('sent', 'opened')", (int(lead_id),))}
+    own = ((lead["category"] if lead else "") or "").strip().lower()
+    out = []
+    for r in reels():
+        out.append(dict(r, own=r["category"].strip().lower() == own, had=r["slug"] in had))
+    return sorted(out, key=lambda r: (not r["own"], r["had"], r["category"].lower(), r["title"]))
+
+
+def prepare(slug, lead_id, me, percent=None, body=None):
+    """Ready one lead's campaign message: {"number", "text", "code", "percent", "video", "again", "lead", "until"}.
+    Checks with adtwist that the ad is still allowed, gets the lead's own code at this percent, and records it as opened;
+    the person sends it from WhatsApp. Opening the same ad for the same lead again keeps its code and percent.
+    Raises ValueError with what's wrong."""
     if not portal_on():
         raise ValueError("The campaign isn't connected to adtwist yet.")
     if not SLUG_RE.match(slug or ""):
         raise ValueError("No such ad.")
-    lead = next((x for x in candidates(slug, me) if x["id"] == int(lead_id)), None)
-    if not lead:
-        raise ValueError("This lead isn't on this ad's list (no WhatsApp number, already sent, or not yours).")
+    percent = int(percent or config.CAMPAIGN_PERCENT)
+    if not MIN_PERCENT <= percent <= MAX_PERCENT:
+        raise ValueError(f"The discount is {MIN_PERCENT}% to {MAX_PERCENT}%.")
+    lead = lead_for(lead_id, me)
+    with db.connect() as c:
+        reel = c.execute("SELECT * FROM campaign_reels WHERE slug=?", (slug,)).fetchone()
+        old = c.execute("SELECT code, at, percent, status FROM campaign_sends WHERE lead_id=? AND slug=?", (lead["id"], slug)).fetchone()
+    if not reel:
+        raise ValueError("This ad isn't on the campaign list any more. Refresh the list.")
+    reel = dict(reel)
+    if old and old["status"] == "sent":
+        raise ValueError("This business already got this ad.")
     check = _portal("GET", f"/api/campaign/reels/{slug}/check")           # the quick "can I still send it?"
     if not check.get("ok"):
         with db.connect() as c:
             c.execute("DELETE FROM campaign_reels WHERE slug=?", (slug,))
         raise ValueError(check.get("why") or "This ad can't be sent any more.")
-    with db.connect() as c:
-        reel = dict(c.execute("SELECT * FROM campaign_reels WHERE slug=?", (slug,)).fetchone())
-        old = c.execute("SELECT code, at FROM campaign_sends WHERE lead_id=? AND slug=? AND status='opened'",
-                        (lead["id"], slug)).fetchone()
-    if old and old["code"]:
-        until = _until(config.CAMPAIGN_DAYS) if not old["at"] else (
-            datetime.fromisoformat(old["at"]).astimezone(IST).date() + timedelta(days=config.CAMPAIGN_DAYS)).isoformat()
-        return {"number": lead["number"], "text": message(reel, lead, old["code"], me, until), "code": old["code"], "again": True}
+    if old and old["status"] == "opened" and old["code"]:
+        pct = old["percent"] or config.CAMPAIGN_PERCENT                    # the code was made at this percent
+        until = (datetime.fromisoformat(old["at"]).astimezone(IST).date() + timedelta(days=config.CAMPAIGN_DAYS)).isoformat()
+        return {"number": lead["number"], "text": message(reel, lead, old["code"], me, until, pct, body), "code": old["code"],
+                "percent": pct, "video": reel.get("video") or "", "again": True, "lead": lead, "until": until}
     if sent_today(me["id"]) >= config.CAMPAIGN_DAILY_PER_USER:
         raise ValueError(f"That's {config.CAMPAIGN_DAILY_PER_USER} today: the rest tomorrow (it keeps the number healthy).")
     if sent_today() >= config.CAMPAIGN_DAILY_SENDS:
         raise ValueError(f"The team's {config.CAMPAIGN_DAILY_SENDS} for today are done: the rest tomorrow.")
     with db.connect() as c:
         if not _claim(c, lead["id"], slug, me["id"]):
-            raise ValueError("Someone is sending this ad to this lead right now.")
+            raise ValueError("Someone is sending this ad to this business right now.")
     until = _until(config.CAMPAIGN_DAYS)
     try:
         got = _portal("POST", "/api/campaign/codes", {"notes": [f"lead {lead['id']}: {lead['name']}"[:120]],
-                                                      "percent": config.CAMPAIGN_PERCENT, "expires": until}).get("codes") or []
+                                                      "percent": percent, "expires": until}).get("codes") or []
         code = got[0]["code"]
     except (httpx.HTTPError, RuntimeError, IndexError, KeyError) as e:
         with db.connect() as c:
@@ -374,7 +424,12 @@ def open_chat(slug, lead_id, me):
                       (f"No code: {e}"[:200], lead["id"], slug))
         raise ValueError(f"adtwist didn't give a code: {e}")
     with db.connect() as c:
-        c.execute("UPDATE campaign_sends SET status='opened', code=?, at=?, error=NULL WHERE lead_id=? AND slug=?",
-                  (code, db.now(), lead["id"], slug))
-    return {"number": lead["number"], "text": message(reel, lead, code, me, until), "code": code, "again": False,
-            "lead": lead, "until": until}
+        c.execute("UPDATE campaign_sends SET status='opened', code=?, percent=?, at=?, error=NULL WHERE lead_id=? AND slug=?",
+                  (code, percent, db.now(), lead["id"], slug))
+    return {"number": lead["number"], "text": message(reel, lead, code, me, until, percent, body), "code": code,
+            "percent": percent, "video": reel.get("video") or "", "again": False, "lead": lead, "until": until}
+
+
+def open_chat(slug, lead_id, me):
+    """The website's Open in WhatsApp: the default campaign template at the default percent."""
+    return prepare(slug, lead_id, me)

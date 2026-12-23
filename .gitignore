@@ -12,3 +12,15 @@ initial-admin-password.txt
 media/
 meta.json
 *.pem
+
+# The interns app (android_app/): build output and local settings; the release key lives on aiserver, never here
+/app/
+android_app/build/
+android_app/.dart_tool/
+android_app/.flutter-plugins*
+android_app/android/local.properties
+android_app/android/.gradle/
+android_app/android/app/.cxx/
+*.jks
+*.keystore
+key.properties

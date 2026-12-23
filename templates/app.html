@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}App · Lead Finder{% endblock %}
+{% block body %}
+<section class="panel" style="max-width:640px">
+  <h2>Adtwist Leads for Android</h2>
+  <p>Your businesses in your pocket: send a message, send a campaign ad with the business's own coupon, or look at its
+    Instagram. Messages go from <b>WhatsApp Business</b> on your phone.</p>
+  {% if v.version %}
+  <p><a class="button primary" href="/app/adtwist-leads.apk">Download the app ({{ v.version }})</a></p>
+  <ol class="hint">
+    <li>Open this page on your Android phone and download.</li>
+    <li>Open the file; allow installing from your browser when Android asks.</li>
+    <li>Sign in with your Lead Finder username and password.</li>
+  </ol>
+  {% else %}<p class="dim">The app isn't uploaded yet.</p>{% endif %}
+</section>
+{% endblock %}
