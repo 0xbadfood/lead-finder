@@ -557,5 +557,11 @@ button.link.danger { color: var(--bad, #c0392b); }
 .camp-lead { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .camp-lead button { flex: none; }
 .camp-preview { white-space: pre-wrap; background: var(--raised); border-radius: 10px; padding: 12px 14px; }
-.camp-on-lead { margin: 16px 0 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-.camp-on-lead h2 { margin: 0 0 6px; }
+.camp-on-lead { margin: 18px 0 22px; padding: 16px 18px; border: 2px solid var(--accent); border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.camp-on-lead h2 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.camp-on-lead h2 .tag { background: var(--accent); color: var(--accent-ink); }
+.camp-on-lead .camp-lead { border-bottom: 0; padding: 8px 0; }
+.camp-on-lead .camp-lead a { font-weight: 650; }
+.camp-on-lead .camp-open.primary { font-size: 15px; padding: 9px 16px; }
+.camp-on-lead .hint { margin-top: 4px; }

@@ -69,7 +69,8 @@
     {% if r.can_edit %}
     {% if camp %}
     <div class="camp-on-lead">
-      <h2>Campaign</h2>
+      <h2>🎉 Campaign ad <span class="tag">{{ camp_percent }}% OFF</span></h2>
+      <p class="hint" style="margin-top:0">Not a personal message: this sends our campaign ad with this lead's own coupon.</p>
       <p class="banner warn camp-say" hidden></p>
       {% for x in camp %}
       <div class="camp-lead" data-slug="{{ x.slug }}" data-lead="{{ r.id }}">
