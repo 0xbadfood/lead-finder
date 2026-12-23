@@ -39,6 +39,6 @@ class _LeadsAppState extends State<LeadsApp> {
         theme: buildTheme(false),
         darkTheme: buildTheme(true),
         themeMode: ThemeMode.dark,
-        home: Api.token == null ? const LoginScreen() : const BusinessesScreen(),
+        home: Api.token == null ? const LoginScreen() : const CategoriesScreen(),
       );
 }

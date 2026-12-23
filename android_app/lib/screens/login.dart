@@ -22,7 +22,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       await Api.login(user.text.trim(), pass.text);
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const BusinessesScreen()));
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const CategoriesScreen()));
     } on ApiError catch (e) {
       setState(() => error = e.message);
     } finally {
