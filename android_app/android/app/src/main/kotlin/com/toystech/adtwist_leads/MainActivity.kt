@@ -15,12 +15,31 @@ import java.net.URLEncoder
 // WhatsApp Business only (user, 2026-12-23): every chat opens in WhatsApp Business (com.whatsapp.w4b), never the
 // ordinary WhatsApp. The person presses Send there.
 // - text: the chat with the message typed in;
-// - video: the campaign video (downloaded once, kept in the cache) attached, the message as its caption, the chat
-//   opened by number (the "jid" hand-off, tested 2026-12-23); if WhatsApp Business won't take the number, it opens
-//   with the same video and caption and asks which chat;
+// - video: two steps (2026-12-24: the "jid" hand-off only lands in a chat that already exists, so a new lead got the
+//   "Send to" list). First the chat opens by link with the message typed in (works for any number); when the person
+//   comes back to the app, the campaign video (downloaded once, kept in the cache) opens in that same chat, which now
+//   exists. If WhatsApp Business still asks which chat, the lead is the top one;
 // - open: a web link (the app's update page, a post on Instagram).
 class MainActivity : FlutterActivity() {
     private val business = "com.whatsapp.w4b"
+    private var pending: Pair<File, String>? = null      // the video waiting for the chat: (file, number)
+    private var away = false
+
+    override fun onPause() { super.onPause(); if (pending != null) away = true }
+
+    override fun onResume() {
+        super.onResume()
+        val p = pending
+        if (p != null && away) {
+            pending = null; away = false
+            try { shareVideo(p.first, p.second) } catch (e: Exception) { }
+        }
+    }
+
+    private fun openChat(number: String, text: String) {
+        val t = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=$number&text=$t")).setPackage(business))
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -30,9 +49,7 @@ class MainActivity : FlutterActivity() {
                     "hasBusiness" -> result.success(installed(business))
                     "text" -> {
                         needBusiness()
-                        val n = call.argument<String>("number") ?: ""
-                        val t = URLEncoder.encode(call.argument<String>("text") ?: "", "UTF-8").replace("+", "%20")
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=$n&text=$t")).setPackage(business))
+                        openChat(call.argument<String>("number") ?: "", call.argument<String>("text") ?: "")
                         result.success("direct")
                     }
                     "video" -> {
@@ -44,7 +61,11 @@ class MainActivity : FlutterActivity() {
                             try {
                                 val f = download(url)
                                 runOnUiThread {
-                                    try { result.success(shareVideo(f, n, t)) } catch (e: Exception) { result.error("video", e.message ?: "failed", null) }
+                                    try {
+                                        pending = Pair(f, n); away = false
+                                        openChat(n, t)
+                                        result.success("twostep")
+                                    } catch (e: Exception) { pending = null; result.error("video", e.message ?: "failed", null) }
                                 }
                             } catch (e: Exception) {
                                 runOnUiThread { result.error("video", e.message ?: "The video didn't download.", null) }
@@ -95,13 +116,12 @@ class MainActivity : FlutterActivity() {
         throw Exception("The video didn't download. Try again.")
     }
 
-    private fun shareVideo(file: File, number: String, text: String): String {
+    private fun shareVideo(file: File, number: String): String {
         val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
         grantUriPermission(business, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "video/mp4"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             setPackage(business)
         }

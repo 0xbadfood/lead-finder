@@ -1,7 +1,7 @@
 // Send campaign, one page per choice: the message, the video, the discount, then a last look and Send. A message without
 // a discount (user, 2026-12-24: be aspirational, not a discount) skips the discount page and makes no code.
 // Send asks lead.adtwist.ai for this business's own code at that discount (adtwist checks the ad is still allowed),
-// then WhatsApp Business opens on the chat with the video attached and the message as its caption.
+// then WhatsApp Business opens the chat with the message; coming back to the app sends the video into it.
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -55,10 +55,10 @@ class _CampaignScreenState extends State<CampaignScreen> {
       if (mounted) setState(() => status = 'Getting the video ready…');
       final how = await WA.video(j['number'] as String, j['text'] as String, j['video'] as String);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(how == 'picker'
-          ? 'Pick ${widget.lead.name}\'s chat in WhatsApp Business, then press Send.'
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 8), content: Text(how == 'twostep'
+          ? 'Press Send on the message, then come back here: the video opens in the same chat, press Send again.'
           : 'Press Send in WhatsApp Business.')));
-      Navigator.of(context).pop();
+      if (how != 'twostep') Navigator.of(context).pop();     // stay: coming back here hands the video over
     } catch (e) {
       if (mounted) setState(() { error = '$e'; status = ''; });
     } finally {

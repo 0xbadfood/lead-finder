@@ -10,8 +10,8 @@ class WA {
   /// Opens the chat with this text typed in.
   static Future<void> text(String number, String text) => _ch.invokeMethod('text', {'number': number, 'text': text});
 
-  /// Downloads the video (kept for next time), then opens the chat with it attached and [text] as its caption.
-  /// "direct" when the chat opened, "picker" when WhatsApp Business asked which chat.
+  /// Downloads the video (kept for next time), opens the chat with [text] typed in, and attaches the video in that chat
+  /// when the person comes back to the app ("twostep").
   static Future<String> video(String number, String text, String url) async =>
       (await _ch.invokeMethod<String>('video', {'number': number, 'text': text, 'video': url})) ?? '';
 
